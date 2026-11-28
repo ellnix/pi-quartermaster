@@ -1,20 +1,21 @@
 ---
 name: team-strategy-assessment
 description: >-
-  Quartermaster session only — a convened crewman has no team to convene
-  and should skip this. In the quartermaster session, use it at the start
-  of every task you receive from the user, before planning or convening
-  anything: it lists the team schemas (the team shapes that suit
-  particular kinds of work, like agent skills for teams) and you choose
-  the one this task calls for. Often the answer is that no team is
-  needed. Also use it when a task changes shape mid-flight.
+  Use this at the start of every task you receive from the user, before
+  planning or convening anything: it lists the team schemas (the team
+  shapes that suit particular kinds of work, like agent skills for teams)
+  and you choose the one this task calls for. It applies to the session
+  that can convene teams — if your tools include `convene_team`, that is
+  you; a convened crewman has no such tool and should ignore this. Also
+  use it when a task changes shape mid-flight.
 ---
 
 # Team strategy assessment
 
-**This skill is for the quartermaster session.** A convened member has no
-`convene_team`; the team it works in was chosen for it, and its job is its
-task. Crewmen should ignore this skill.
+**Check that it applies to you:** if your tools include `convene_team`,
+you are the session that convenes and this skill is yours. A convened
+member has no `convene_team`; the team it works in was chosen for it, its
+job is its task, and it should ignore this skill.
 
 A schema is a team shape written down in advance: a markdown file with a
 `name`, a `description` saying *when to use it*, and prose describing the
@@ -23,9 +24,11 @@ quartermaster reads it and puts it into motion.
 
 Run this before you plan, on every task the user gives you — including
 the ones you expect to do yourself, because "do it myself" is one of the
-outcomes the assessment should tell you to choose. A wake, a permission ask, or
-a continuation of a task already assessed is not a new task: reassess
-when the shape changes, not on every message.
+outcomes the assessment should tell you to choose. How often a shape
+applies is the schema's business, not this skill's: read the descriptions
+and let them decide. A wake, a permission ask, or a continuation of a task
+already assessed is not a new task: reassess when the shape changes, not
+on every message.
 
 ## Steps
 
@@ -53,21 +56,25 @@ when the shape changes, not on every message.
    need outside knowledge, how expensive is a missed defect. Pick the one
    whose *workflow*, not just whose gist, suits this task.
 
-   When two fit, the discriminator order that has worked:
+   When two fit, decide on the task, not on the roster:
 
-   - Does the codebase materially need mapping? → **full-team** first;
-     add the **researcher** only if substantial outside knowledge is
-     needed, not for one documentation lookup.
-   - Does the work split into independent, spec-complete slices? →
-     **parallel-builders-with-reviewers**; otherwise one builder.
-   - Is it bounded work worth delegating but not splittable? →
-     **builder-with-reviewer**.
-   - Will you write it yourself? → **paired-with-reviewer**, and
-     **paired-with-two-reviewers** only when a missed defect is expensive
-     *and* two distinct models are reachable.
+   - Is the work not yet understood? Prefer a shape that maps a
+     repository before anyone writes.
+   - Does it split into independent, spec-complete slices? Prefer
+     parallel builders; otherwise one builder.
+   - Is it bounded work worth delegating but not splittable? Pair a
+     builder with a reviewer, or write it yourself with a reviewer
+     reading it.
+   - Is a missed defect expensive? Prefer a shape with two independent
+     reviewers — and only when two distinct models are actually
+     reachable.
+   - Is outside knowledge the bottleneck, or one documentation lookup?
+     The first justifies a dedicated researcher, the second does not.
 
-   If nothing fits, convene ad hoc — or do it yourself. Both are valid
-   answers, and "no team" is the common one for small work.
+   The schema names in the shipped set (paired-with-reviewer, full-team,
+   and the rest) are examples of these shapes, not a required roster: use
+   whatever your listing shows and your `team_list` can staff. If nothing
+   fits, convene ad hoc — or do it yourself.
 
 3. **Read the chosen schema in full.** The description is only the "when".
    The body is the shape: roles, order, channels, and the failure modes
@@ -87,7 +94,8 @@ when the shape changes, not on every message.
 
 ## What this skill is not
 
-- Not a mandate to convene. Assessment regularly concludes "no team".
+- Not a mandate to convene. "No team" is a legitimate outcome when the
+  task does not warrant one.
 - Not a checklist to narrate to the user. They want the work, not the
   methodology; mention the shape only when it changes what they must
   decide (a clarification you need, a cost they should know about).

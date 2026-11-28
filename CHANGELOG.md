@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.4.0]
 ### Added
 - Crewmen keep their own task lists, and the quartermaster can read them.
   Each member gets `task_add`, `task_status`, `task_remove` and

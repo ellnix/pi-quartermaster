@@ -82,9 +82,8 @@ run by default, delivered at its next model call, so a question and its
 answer do not each cost a whole run; `send { wait: true }` holds the
 message until the recipient is idle. The quartermaster's
 `message_member` waits by default and steers only when it says
-`steer: true`. A
-member's standing instructions list its channels with the template's
-description as the reason each exists and the protocol for using them
+`steer: true`. A member's standing instructions list its channels with
+the template's description as the reason each exists and the protocol for using them
 (ask before assuming, answer where you were asked, converge before
 reporting, claim shared resources); a delivered message names every open
 reverse channel to reply on, and none when there is no way back. Reports

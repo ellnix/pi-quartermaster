@@ -8,7 +8,7 @@ through sanctioned mailboxes whose preambles you author.
 The quartermaster equips the team. It does not command tactics — the
 agents' own skills do that.
 
-**Status:** v0.1.0 — engine implemented (fleet, mailboxes, permissions,
+**Status:** v0.4.0 — engine implemented (fleet, mailboxes, permissions,
 matcher, evidence, skills). Read [ARCHITECTURE.md](ARCHITECTURE.md) for
 the design and its rationale.
 

@@ -99,6 +99,20 @@ The user's answers, not defaults, decide the team.
    file), so write one generic template per relationship kind, not one
    per pair. Wiring the same template with the same endpoints twice is
    an error.
+
+   Both parts are read by the crew: the `description` is listed next to
+   the channel in each member's standing instructions, as the reason the
+   channel exists, and the preamble is injected into every message that
+   travels it. So write the **description as when to use it** ("ask the
+   builder what it changed and why, before reporting a finding") and the
+   **preamble as the traffic shape** — what a good message on this
+   channel is, and what the answer should look like — not as a role
+   greeting nobody needs. Members are told to ask before assuming, answer
+   where they were asked, and converge before reporting, so a description
+   that names the concrete questions the channel carries gives them
+   something to act on; a generic one is a label. The description is also
+   what the Quartermaster sees when it lists mailboxes to wire, so write
+   it for both readers.
 5b. **If the repo needs provisioning, write `.pi/team/worktrees.jsonc`.** A
    fresh worktree has no `vendor/`, `node_modules/` or `.env`, so declare
    what a member needs once:

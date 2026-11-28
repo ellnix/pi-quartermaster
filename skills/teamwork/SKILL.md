@@ -135,6 +135,30 @@ log and the final reports. With no mailbox in the reviewer's direction,
 findings never reach the person who must fix them. If no suitable
 mailbox exists, say so to the user rather than relaying prose yourself.
 
+**Say what the channel is for, in both tasks.** A pair that only reports
+to you is not pairing; the reviewer's task should say "discuss contested
+findings with the implementer before you report, and say in the report
+what the discussion changed", and the implementer's task should say
+"answer the reviewer's questions on the mailbox; do not wait for me to
+relay". Two kinds of work justify a channel:
+
+- **Convergence before the report.** The reviewer asks why a line exists,
+  the implementer answers, the reviewer withdraws a finding that no
+  longer holds or sharpens one that does. You get one refined report
+  instead of a list you must arbitrate, and the exchange is in the log if
+  you want the reasoning.
+- **Coordination over shared resources.** Two members that touch the same
+  test database, API quota, build, or dev server claim it on the channel
+  before using it and say when they are done. Without a channel they
+  collide, and you find out from the failures.
+
+Steward it the same way: read the channel log rather than relay questions
+through yourself, and stop a ping-pong that has run past a couple of
+exchanges — that is a decision for you, not a message for them. The log
+is also the evidence: a member that asked, answered, and changed its mind
+is doing the work the rating bands reward, so rate from what you read
+rather than from a report that arrived polished.
+
 ### 3. Exploration first
 
 When the work needs the codebase mapped, **convene everyone at once, let
@@ -212,6 +236,8 @@ same arguments to `add_member`, then `open_mailbox` to wire it in.
 | Task: "explore the repo and work out how to do X" | You pay an implementer for what a read-only explorer maps cheaper |
 | Research the codebase in your own context | Context flood and shallower coverage than a dedicated dig |
 | Convene a pair with no mailboxes | Findings never reach whoever must fix them |
+| Convene a pair and have it talk only through reports | You relay, and get two one-sided reports instead of one that survived the discussion |
+| Write channels into the convene but leave them out of both tasks | "You are expected to use them" is not a task; say what to discuss and when |
 | Skip the ratings | Evidence is lost and the next draw is uninformed (see Ratings) |
 | Dissolve and reconvene to add one specialist | Every draw is lost; use `add_member` |
 | `sleep`, or re-reading `read_channel` in a loop, waiting for a report | Reports arrive as wakes unless `wake.reports` is off; end the turn and let the digest land (see *While the team works*) |
@@ -259,7 +285,10 @@ user's tree.
   their next message.
 - **"Unread" reports** counts only those you have not read with
   `read_channel "reports"`; reading marks them read.
-- **Clarifications flow through mailboxes; reports flow to you.** Relay
+- **Clarifications flow through mailboxes; reports flow to you.** A crew
+  that discussed on the channel and reports the refined outcome is doing
+  it right; one that reports without ever using its channel is not, and
+  a quiet channel is not proof either way — read the log. Relay
   pointers, never prose. Mailbox traffic stays on demand — read channels
   with `read_channel`; the logs are plain JSONL, so read them with your
   own tools and run any analysis you like. Reports and permission asks

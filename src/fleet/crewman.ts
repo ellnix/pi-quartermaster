@@ -88,7 +88,9 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 				"Report your progress or result to the Quartermaster - the session that " +
 				"convened you and speaks with the user. Use at meaningful milestones and " +
 				"when your task completes. The quartermaster reads reports on demand; be " +
-				"complete and specific, because this may be all it sees of your work.",
+				"complete and specific, because this may be all it sees of your work. " +
+				"Anything a crewmate can answer belongs on a mailbox first; what is left " +
+				"unresolved is a finding worth naming (who disagrees, about what).",
 			promptSnippet: "Report results to the Quartermaster with report.",
 			parameters: Type.Object({
 				status: Type.Union([Type.Literal("complete"), Type.Literal("partial"), Type.Literal("blocked")], {
@@ -168,21 +170,23 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 			name: "send",
 			label: "Send via mailbox",
 			description:
-				"Send a message to a crewmate through one of your open mailboxes. Mailboxes are " +
-				"sanctioned by the Quartermaster and you are expected to use them: talking " +
-				"directly to your crewmates lightens the Quartermaster's load, so prefer this " +
-				"to guessing or routing a question through a report. The recipient already " +
-				"knows who you are and is ready to accept your message - do not introduce " +
-				"yourself, just say what you need. By default a message waits until the " +
-				"recipient is idle; set steer: true when it must reach them during their " +
-				"current task - it joins their run and is delivered at their next model call, " +
-				"ahead of anything queued. Steer for corrections or a question that blocks " +
-				"you, not for courtesy or background. The engine frames and logs the delivery, " +
-				"and the Quartermaster sees all traffic. A tracking number is echoed back to " +
-				"you and can be cited when the Quartermaster steers you. A reply, if there is one, arrives later as a message to you (there is nothing to poll), and only if " +
-				"the recipient has a mailbox back to you; the send result tells you. Your instructions " +
-				"list your channels by name and recipient; anything beyond that about a " +
-				"channel is not your concern.",
+				"Send a message to a crewmate through one of your open mailboxes - the cheapest " +
+				"way to get what a crewmate knows, decided, or is about to do. Use it before " +
+				"assuming, to answer a question you were sent, to push back with evidence, and " +
+				"to claim a shared resource (a test run, a dev database, an API quota). If you have " +
+				"an outbound channel, your standing instructions carry the protocol: one " +
+				"subject per message, cite the id you are answering, no restating your report, " +
+				"no pleasantries. By default a " +
+				"message waits until the recipient is idle; set steer: true when it must reach " +
+				"them during their current task - it joins their run and is delivered at its " +
+				"next model call, ahead of anything queued. Steer for a correction or a " +
+				"question that blocks you, not for courtesy. The engine frames and logs the " +
+				"delivery, and the Quartermaster sees all traffic. A tracking number is echoed " +
+				"back to you and can be cited when the Quartermaster steers you. A reply, if " +
+				"there is one, arrives later as a message to you (there is nothing to poll), " +
+				"and only if the recipient has a mailbox back to you; the send result tells " +
+				"you. Your instructions list your channels by name, recipient and purpose; " +
+				"anything beyond that about a channel is not your concern.",
 			promptSnippet: "Message crewmates directly through your sanctioned mailboxes with send - no introductions needed.",
 			parameters: Type.Object({
 				mailbox: Type.String({ description: "The mailbox name from your channels list." }),

@@ -96,7 +96,8 @@ npx tsx scripts/smoke-config.ts [cwd]     # config discovery check
 npx tsx scripts/smoke-tools.ts            # tool surface check (explicit model field)
 npx tsx scripts/smoke-members.ts          # dynamic membership + model choice check
 npx tsx scripts/smoke-matcher.ts          # draw distribution check
-npx tsx scripts/smoke-wake.ts              # wake digest + debounce check
+npx tsx scripts/smoke-wake.ts             # wake digest + debounce check
+npx tsx scripts/smoke-steering.ts          # real-session steering delivery check (faux provider)
 node scripts/refresh-scores.cjs            # prior suggestions
 ```
 

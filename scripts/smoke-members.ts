@@ -569,21 +569,26 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 // A mailbox send can steer (crewman `send`), and the traffic log says so.
 {
 	const { crewmanTools } = await import("../src/fleet/crewman.ts");
-	const sent: Array<{ mailbox: string; body: string; steer?: boolean }> = [];
+	const sent: Array<{ mailbox: string; body: string; wait?: boolean }> = [];
 	const tools = crewmanTools("sender", os.tmpdir(), {
-		onSend: (mailbox, body, steer) => {
-			sent.push({ mailbox, body, steer });
-			return { id: "m1", delivery: steer ? "steered" : "queued" };
+		onSend: (mailbox, body, wait) => {
+			sent.push({ mailbox, body, wait });
+			return { id: "m1", delivery: wait ? "queued" : "steered" };
 		},
 		onAsk: async () => ({ approve: true, note: "ok" }),
 		isActive: () => true,
 		workspace: () => undefined,
 	});
 	const send = tools.find((t: any) => t.name === "send") as any;
-	const steered = await send.execute("t1", { mailbox: "ask", body: "hurry", steer: true });
-	ok("a crewman send passes the steer flag through", sent.length === 1 && sent[0].steer === true && steered.content[0].text.includes("next model call"));
-	const queuedSend = await send.execute("t2", { mailbox: "ask", body: "later" });
-	ok("without steer the send waits for idle", sent[1].steer === undefined && queuedSend.content[0].text.includes("when idle"));
+	const joined = await send.execute("t1", { mailbox: "ask", body: "hurry" });
+	ok("a crewman send joins the run by default", sent.length === 1 && sent[0].wait === undefined && joined.content[0].text.includes("next model call"));
+	const queuedSend = await send.execute("t2", { mailbox: "ask", body: "later", wait: true });
+	ok("wait: true queues until the recipient is idle", sent[1].wait === true && queuedSend.content[0].text.includes("when idle"));
+	const sendParams = (send.parameters?.properties ?? {}) as Record<string, any>;
+	ok(
+		"the send schema offers wait and no longer steer",
+		sendParams.wait?.type === "boolean" && sendParams.steer === undefined && /joins the recipient's run by default/.test(send.description),
+	);
 }
 
 // A crewman manages its own task list (issue #52): the tools exist, write
@@ -628,13 +633,13 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	mail.members.set("recipient", { name: "recipient", agent: def("recipient"), spec, modelId: "p/r", session, state: "working", pendingDelivery: [], notices: [] });
 	// Channels need their endpoints to exist: open after the members do.
 	mail.openChannel({ name: "ask", from: "sender", to: "recipient" }, false);
-	const receipt = mail.routeSend(mail.members.get("sender"), "ask", "instant", true);
+	const receipt = mail.routeSend(mail.members.get("sender"), "ask", "instant");
 	await settle();
-	ok("a mailbox steer joins the recipient's run", typeof receipt !== "string" && prompts.length === 1 && prompts[0].options?.streamingBehavior === "steer" && receipt.delivery === "steered");
+	ok("a mailbox message joins the recipient's run by default", typeof receipt !== "string" && prompts.length === 1 && prompts[0].options?.streamingBehavior === "steer" && receipt.delivery === "steered");
 	ok("the recipient is told the message is steering", prompts[0].text.includes("steering message"));
-	const later = mail.routeSend(mail.members.get("sender"), "ask", "later");
+	const later = mail.routeSend(mail.members.get("sender"), "ask", "later", true);
 	await settle();
-	ok("a mailbox follow-up waits for the run to settle", typeof later !== "string" && mail.members.get("recipient").pendingDelivery.length === 1 && later.delivery === "queued");
+	ok("wait: true waits for the run to settle", typeof later !== "string" && mail.members.get("recipient").pendingDelivery.length === 1 && later.delivery === "queued");
 	const log = readChannelLog(mail.recordPath, "ask");
 	ok("the traffic log records which send was a steer", log.length === 2 && log[0].steer === true && log[1].steer === undefined);
 
@@ -642,7 +647,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	const sender = mail.members.get("sender");
 	const queuedSteers: string[] = [];
 	for (let i = 2; i <= 4; i++) {
-		const extra = mail.routeSend(sender, "ask", `steer ${i}`, true);
+		const extra = mail.routeSend(sender, "ask", `steer ${i}`);
 		queuedSteers.push(typeof extra === "string" ? extra : extra.delivery);
 	}
 	await settle();
@@ -654,7 +659,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	mail.onSessionEvent(mail.members.get("recipient"), { type: "agent_settled", aborted: false });
 	await settle();
 	mail.members.get("recipient").state = "working";
-	const fresh = mail.routeSend(sender, "ask", "fresh steer", true);
+	const fresh = mail.routeSend(sender, "ask", "fresh steer");
 	ok("the steering budget resets when a run settles", typeof fresh !== "string" && fresh.delivery === "steered");
 
 	// A prompt consumed without a run gives its steering slot back.
@@ -676,7 +681,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	mail.members.set("handled-peer", handledPeer);
 	mail.openChannel({ name: "ask", from: "sender", to: "handled-peer" }, true);
 	for (let i = 0; i < 4; i++) {
-		const sent = mail.routeSend(sender, "ask__sender--handled-peer", `steer ${i}`, true);
+		const sent = mail.routeSend(sender, "ask__sender--handled-peer", `steer ${i}`);
 		handledSteers.push(typeof sent === "string" ? sent : sent.delivery);
 	}
 	ok("a steer consumed without a run does not spend the budget", handledSteers.join(",") === "steered,steered,steered,steered");
@@ -722,7 +727,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 		mail.members.set("settling", settlingMember);
 		mail.openChannel({ name: "ask", from: "sender", to: "settling" }, true);
 		const reportsBefore = readReports(mail.recordPath).length;
-		const sent = mail.routeSend(sender, "ask__sender--settling", "wait for me", false);
+		const sent = mail.routeSend(sender, "ask__sender--settling", "wait for me", true);
 		await settle();
 		const settling = mail.members.get("settling");
 		ok(
@@ -758,7 +763,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 		await settle();
 		// A refused steer comes back whole and gives its budget slot back.
 		refuse = true;
-		mail.routeSend(sender, "ask__sender--settling", "steer me", true);
+		mail.routeSend(sender, "ask__sender--settling", "steer me");
 		await settle();
 		ok(
 			"a refused steer goes back whole, without spending the budget",
@@ -797,9 +802,9 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 		};
 		mail.members.set("deferred", deferredMember);
 		mail.openChannel({ name: "ask", from: "sender", to: "deferred" }, true);
-		mail.routeSend(sender, "ask__sender--deferred", "deferred input", false);
+		mail.routeSend(sender, "ask__sender--deferred", "deferred input", true);
 		await settle();
-		mail.routeSend(sender, "ask__sender--deferred", "behind it", false);
+		mail.routeSend(sender, "ask__sender--deferred", "behind it", true);
 		await settle();
 		mail.onSessionEvent(deferredMember, { type: "agent_settled", aborted: false });
 		await settle();
@@ -840,7 +845,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 		mail.members.set("late", late);
 		mail.openChannel({ name: "ask", from: "sender", to: "late" }, true);
 		const reportsLate = readReports(mail.recordPath).length;
-		mail.routeSend(sender, "ask__sender--late", "run once", false);
+		mail.routeSend(sender, "ask__sender--late", "run once", true);
 		await settle();
 		mail.onSessionEvent(late, { type: "agent_start" });
 		rejectLate?.(new Error("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."));
@@ -927,7 +932,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 		};
 		mail.members.set("derailed", derailed);
 		mail.openChannel({ name: "ask", from: "sender", to: "derailed" }, true);
-		mail.routeSend(sender, "ask__sender--derailed", "into the void", false);
+		mail.routeSend(sender, "ask__sender--derailed", "into the void", true);
 		await settle();
 		ok(
 			"a start that throws after \"started\" does not stay booked",
@@ -950,7 +955,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	mail.openChannel({ name: "ask", from: "sender", to: "preparing" }, true);
 	// The recipient is preparing: its first prompt is in flight but no agent_start yet.
 	mail.members.get("preparing").preparing = true;
-	const held = mail.routeSend(sender, "ask__sender--preparing", "held steer", true);
+	const held = mail.routeSend(sender, "ask__sender--preparing", "held steer");
 	await settle();
 	ok("a steer to a preparing peer is held", typeof held !== "string" && held.delivery === "held" && mail.members.get("preparing").pendingDelivery.length === 1);
 	mail.onSessionEvent(mail.members.get("preparing"), { type: "agent_start" });
@@ -975,11 +980,11 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 		},
 	});
 	mail.openChannel({ name: "ask", from: "sender", to: "idle-peer" }, true);
-	const toIdle = mail.routeSend(sender, "ask__sender--idle-peer", "wake", true);
+	const toIdle = mail.routeSend(sender, "ask__sender--idle-peer", "wake");
 	await settle();
 	ok("a steer to an idle peer starts it", typeof toIdle !== "string" && toIdle.delivery === "started" && idlePrompts.length === 1);
 	mail.members.get("idle-peer").state = "removed";
-	ok("a steer to a removed peer is refused", typeof mail.routeSend(sender, "ask__sender--idle-peer", "x", true) === "string");
+	ok("a steer to a removed peer is refused", typeof mail.routeSend(sender, "ask__sender--idle-peer", "x") === "string");
 
 	const refusing: any = {
 		name: "refusing",
@@ -998,7 +1003,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	mail.members.set("refusing", refusing);
 	mail.openChannel({ name: "ask", from: "sender", to: "refusing" }, true);
 	const reportsBefore = readReports(mail.recordPath).length;
-	const refusedSend = mail.routeSend(sender, "ask__sender--refusing", "keep me", true);
+	const refusedSend = mail.routeSend(sender, "ask__sender--refusing", "keep me");
 	await settle();
 	ok(
 		"a refused steer is re-held and filed, not lost",
@@ -1010,7 +1015,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	// A refused steer gives its budget slot back, so refusals cannot wedge a run.
 	const refusedAgain: string[] = [];
 	for (let i = 0; i < 4; i++) {
-		const sent = mail.routeSend(sender, "ask__sender--refusing", `refused ${i}`, true);
+		const sent = mail.routeSend(sender, "ask__sender--refusing", `refused ${i}`);
 		refusedAgain.push(typeof sent === "string" ? sent : sent.delivery);
 		await settle();
 	}
@@ -1293,14 +1298,14 @@ ok("dissolve does not double-dispose a removed member", !log.includes("dispose b
 	relay.members.set("asker", { name: "asker", agent: def("asker"), spec, modelId: "p/a", session: { async prompt() {} }, state: "idle", pendingDelivery: [], notices: [] });
 	relay.members.set("answerer", { name: "answerer", agent: def("answerer"), spec, modelId: "p/b", session: inboxSession, state: "idle", pendingDelivery: [], notices: [] });
 	relay.openChannel({ name: "ask", from: "asker", to: "answerer" }, true);
-	relay.routeSend(relay.members.get("asker"), "ask__asker--answerer", "why this shape?", false);
+	relay.routeSend(relay.members.get("asker"), "ask__asker--answerer", "why this shape?", true);
 	await settle();
 	ok(
 		"without a reverse channel the message does not promise a reply path",
 		inbox.length === 1 && !inbox[0].includes("Reply on"),
 	);
 	relay.openChannel({ name: "ask", from: "answerer", to: "asker" }, true);
-	relay.routeSend(relay.members.get("asker"), "ask__asker--answerer", "and this one?", false);
+	relay.routeSend(relay.members.get("asker"), "ask__asker--answerer", "and this one?", true);
 	await settle();
 	ok(
 		"with one, it names it",
@@ -1308,7 +1313,7 @@ ok("dissolve does not double-dispose a removed member", !log.includes("dispose b
 	);
 	// A closed reverse channel is not a reply path.
 	relay.closeMailbox({ channel: "ask__answerer--asker" });
-	relay.routeSend(relay.members.get("asker"), "ask__asker--answerer", "closed back?", false);
+	relay.routeSend(relay.members.get("asker"), "ask__asker--answerer", "closed back?", true);
 	await settle();
 	ok("a closed reverse channel is not offered", inbox.length === 3 && !inbox[2].includes("Reply on"));
 	// Two reverse channels: name both rather than pick one arbitrarily.
@@ -1332,7 +1337,7 @@ ok("dissolve does not double-dispose a removed member", !log.includes("dispose b
 	both.openChannel({ name: "ask", from: "asker", to: "answerer" }, true);
 	both.openChannel({ name: "ask", from: "answerer", to: "asker" }, true);
 	both.openChannel({ name: "note", from: "answerer", to: "asker" }, true);
-	both.routeSend(both.members.get("asker"), "ask__asker--answerer", "which way back?", false);
+	both.routeSend(both.members.get("asker"), "ask__asker--answerer", "which way back?", true);
 	await settle();
 	ok(
 		"two reverse channels are both named",

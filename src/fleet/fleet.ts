@@ -474,7 +474,7 @@ export class Fleet {
 				// file's tools list governs built-ins; the engine always grants
 				// the channels — a member cannot be stripped of reporting.
 				const hooks: CrewHooks = {
-					onSend: (mailbox, body, steer) => this.routeSend(member, mailbox, body, steer),
+					onSend: (mailbox, body, wait) => this.routeSend(member, mailbox, body, wait),
 					onAsk: (tool, args, why) => this.registerAsk(member, tool, args, why),
 					isActive: () => member.state !== "removed" && member.state !== "dissolved",
 					workspace: () =>
@@ -961,7 +961,7 @@ export class Fleet {
 	 * channel and the direction, log the traffic (the panopticon is real,
 	 * which is what makes its declaration honest), then deliver.
 	 */
-	private routeSend(member: FleetMember, mailboxName: string, body: string, steer = false): string | SendReceipt {
+	private routeSend(member: FleetMember, mailboxName: string, body: string, wait = false): string | SendReceipt {
 		const channel = this.resolveOutbound(member.name, mailboxName);
 		const recipient = channel ? this.active(channel.to) : undefined;
 		// One uniform refusal: never reveal whether the channel exists, how it
@@ -970,7 +970,10 @@ export class Fleet {
 			return `no mailbox "${mailboxName}" is open for you to send through`;
 		}
 
-		const asSteer = steer && this.steerBudgetLeft(recipient) > 0;
+		// Mailbox traffic joins the recipient's run by default: two crewmates
+		// talking across a task boundary spend a whole run per reply. `wait`
+		// asks for the old behaviour — background that can wait for idle.
+		const asSteer = !wait && this.steerBudgetLeft(recipient) > 0;
 		const entry = appendChannel(this.recordPath!, channel.id, {
 			channel: channel.id,
 			ts: Date.now(),
@@ -979,7 +982,7 @@ export class Fleet {
 			body,
 			...(asSteer ? { steer: true } : {}),
 		});
-		const delivery = this.deliver(recipient, channel.id, channel.from, channel.to, body, steer ? "steer" : "followUp", entry.id);
+		const delivery = this.deliver(recipient, channel.id, channel.from, channel.to, body, wait ? "followUp" : "steer", entry.id);
 		const back = [...this.channels.values()].find((c) => !c.closed && c.from === channel.to && c.to === member.name);
 		return { id: entry.id, replyChannel: back?.id, delivery };
 	}
@@ -1715,7 +1718,8 @@ function assembleSpawnPrompt(
 			"",
 			"HOW TO USE THEM:",
 			"- Ask before you assume. If your work turns on what a crewmate knows, decided, or is about to do, send one focused question and say what you will do with the answer. Routed through the Quartermaster it costs a turn and comes back as a relay.",
-			"- Answer where you were asked. A message that reaches you is work: reply on that channel (steer: true if they are blocked on you), not in your report. The report is the outcome for the Quartermaster; the answer belongs to the person who asked.",
+			"- A message joins their run by default: it reaches them at their next model call, so a question and its answer do not each cost a whole run. Set wait: true only for background that can wait for them to be idle. A run takes at most three of these interruptions; after that a message waits, and the send result says so.",
+			"- Answer where you were asked. A message that reaches you is work: reply on that channel, not in your report. The report is the outcome for the Quartermaster; the answer belongs to the person who asked. Replying joins their run too, so answer while the question is still live.",
 			"- Disagree on the channel, with evidence. A disagreement you settle is a better report than two that contradict each other. Two exchanges is usually enough; if you still disagree, say so in your report — an unresolved disagreement is itself a finding.",
 			"- Claim shared resources before you use them — a test run, a dev database, an API quota, a build — and say when you are done. If you share one with a crewmate you have no channel to, say so in your report instead of guessing.",
 			"- One subject per message, cite the id you are answering (m3), and do not restate your report.",

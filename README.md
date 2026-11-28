@@ -77,9 +77,12 @@ Members get `report`, `send`, and `request_permission` — their only
 channels — plus `task_add`, `task_status`, `task_remove` and
 `task_list` for their own task list: wholly self-managed, visible only
 to you, and never a wake. Keep an eye on it: a stale list is a signal
-that a member may be stalled, never proof. A send normally waits until the recipient is idle; `send
-{ steer: true }` joins its run in flight, delivered at the next model
-call, which is how crewmates ask a blocking question mid-task. A
+that a member may be stalled, never proof. A send joins the recipient's
+run by default, delivered at its next model call, so a question and its
+answer do not each cost a whole run; `send { wait: true }` holds the
+message until the recipient is idle. The quartermaster's
+`message_member` waits by default and steers only when it says
+`steer: true`. A
 member's standing instructions list its channels with the template's
 description as the reason each exists and the protocol for using them
 (ask before assuming, answer where you were asked, converge before

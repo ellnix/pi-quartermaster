@@ -321,15 +321,17 @@ user's tree.
 - **Steering**: `message_member` with `steer: true` joins the member's run
   in flight: the session queues it and the run delivers it before its next
   model call — in the first one, when the fleet holds it while the run is
-  still being prepared. It never waits for the run to settle and never absorbs queued
-  follow-ups. To an idle member it starts a run. Without `steer`, the
-  message waits as a follow-up. Crewmen can steer each other the same way
-  with `send { steer: true }`: it joins the recipient's run instead of
-  waiting for idle, which is what makes a mailbox usable for a blocking
-  question mid-task. A run window takes at most three steers; the rest
-  queue as follow-ups. Across runs a steered exchange still costs a run
-  per reply, like any follow-up would. Steer for corrections; follow-up
-  for additions.
+  still being prepared. It never waits for the run to settle and never
+  absorbs queued follow-ups. To an idle member it starts a run. Without
+  `steer`, your message waits as a follow-up — that is the default for
+  you, because your messages are usually directives for the whole task and
+  interrupting a run should be your decision. Crewmen do the opposite by
+  default: a mailbox `send` joins the recipient's run, and `wait: true`
+  asks for a queued delivery, because two crewmates talking across a task
+  boundary would otherwise spend a whole run per reply. A run window takes
+  at most three interruptions; the rest queue as follow-ups. Across runs
+  an exchange still costs a run per reply. Steer for corrections; wait for
+  background.
 - **Permission asks**: `pending_asks` shows each ask with its policy
   classification. Auto-approvable categories you may resolve alone.
   Escalate-only categories require the user's confirmation quoted in

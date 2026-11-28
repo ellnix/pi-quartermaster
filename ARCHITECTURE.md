@@ -367,15 +367,17 @@ anthropic/claude-opus-4-8:
   remembering its listing. The quartermaster's side is documented in the
   teamwork skill: say what the channel is for in both tasks, wire both
   directions, and read the log instead of relaying. A crewman's `send`
-  can also **steer**: with `steer: true` it joins the recipient's run the
-  same way the quartermaster's steer does (delivered at its next model
-  call, held while the run is prepared, starting a run if the member is
-  idle), while the default waits until the recipient is idle. A run window
-  takes at most three steering messages; further steers queue as
-  follow-ups. Across runs an exchange is still bounded only by the runs
-  themselves — each reply costs a run, as any follow-up would. The traffic
-  log marks which sends were steers, and the sender's receipt says what
-  the engine did (started a run, steered, held, or queued).
+  **steers by default**: the message joins the recipient's run the same
+  way the quartermaster's steer does (delivered at its next model call,
+  held while the run is prepared, starting a run if the member is idle),
+  so a question and its answer do not each cost a whole run. `wait: true`
+  asks for the old behaviour — the message waits until the recipient is
+  idle — for background that can wait. A run window takes at most three
+  interruptions; further messages queue as follow-ups, and the receipt
+  says which happened. Across runs an exchange is still bounded only by
+  the runs themselves. The quartermaster's own `message_member` keeps the
+  opposite default: its messages are directives applied to the whole
+  task, so it interrupts only when it says `steer: true`.
 
 **Wake mechanics** — implemented in `src/fleet/wake.ts`, all pi primitives:
 

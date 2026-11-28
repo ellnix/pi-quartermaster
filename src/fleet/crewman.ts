@@ -17,9 +17,10 @@ export interface CrewHooks {
 	/**
 	 * Validate and route a mailbox send. A string refusal is returned to the
 	 * sender verbatim; a receipt confirms the send and its tracking number.
-	 * `steer` asks for the message to join the recipient's run in flight.
+	 * `wait` asks for the message to wait for the recipient to be idle; the
+	 * default is to join the recipient's run in flight.
 	 */
-	onSend: (mailbox: string, body: string, steer?: boolean) => string | SendReceipt;
+	onSend: (mailbox: string, body: string, wait?: boolean) => string | SendReceipt;
 	/**
 	 * Register a permission ask and await its resolution. Resolves to a
 	 * verdict; a rejected promise is a failed ask, not a denial.
@@ -283,11 +284,12 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 				"to claim a shared resource (a test run, a dev database, an API quota). If you have " +
 				"an outbound channel, your standing instructions carry the protocol: one " +
 				"subject per message, cite the id you are answering, no restating your report, " +
-				"no pleasantries. By default a " +
-				"message waits until the recipient is idle; set steer: true when it must reach " +
-				"them during their current task - it joins their run and is delivered at its " +
-				"next model call, ahead of anything queued. Steer for a correction or a " +
-				"question that blocks you, not for courtesy. The engine frames and logs the " +
+				"no pleasantries. A message joins the recipient's run by default: it is " +
+				"delivered at their next model call, ahead of anything queued, so a question " +
+				"and its answer do not each cost a whole run. Set wait: true for background " +
+				"that can wait - the message is then delivered only once the recipient is " +
+				"idle. A run takes at most three such interruptions; after that a message " +
+				"waits, and the send result says so. The engine frames and logs the " +
 				"delivery, and the Quartermaster sees all traffic. A tracking number is echoed " +
 				"back to you and can be cited when the Quartermaster steers you. A reply, if " +
 				"there is one, arrives later as a message to you (there is nothing to poll), " +
@@ -298,20 +300,20 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 			parameters: Type.Object({
 				mailbox: Type.String({ description: "The mailbox name from your channels list." }),
 				body: Type.String({ description: "The message body." }),
-				steer: Type.Optional(
+				wait: Type.Optional(
 					Type.Boolean({
 						description:
-							"True: deliver during the recipient's current task, at its next model call (starts it if idle). " +
-							"False (default): wait until the recipient is idle.",
+							"True: wait until the recipient is idle (background, nothing needed now). " +
+							"False (default): join the recipient's run at its next model call (starts it if idle).",
 					}),
 				),
 			}),
 			async execute(
 				_toolCallId: string,
-				params: { mailbox: string; body: string; steer?: boolean },
+				params: { mailbox: string; body: string; wait?: boolean },
 			) {
 				const { onSend } = hooks;
-				const result = onSend(params.mailbox, params.body, params.steer);
+				const result = onSend(params.mailbox, params.body, params.wait);
 				if (typeof result === "string") {
 					return {
 						content: [{ type: "text", text: result }],

@@ -10,7 +10,7 @@ may talk to whom, and under what relationship. It does not command tactics
 The name is the design: a quartermaster equips troops and watches the
 supply lines, but does not tell the reviewer how to review.
 
-**Status:** implemented (v0.4.0) — fleet, mailboxes, permissions,
+**Status:** implemented (v0.5.0) — fleet, mailboxes, permissions,
 matcher, evidence, and the three skills, built in the PR stack from
 issues #1 onward. This document remains the design rationale; the README
 carries day-to-day usage. Shaped by its review rounds: member-based rating, the channel

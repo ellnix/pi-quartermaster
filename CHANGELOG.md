@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.4.0]
+## [0.5.0]
 ### Added
 - Team shapes are codified as **schemas**: markdown files with a `name`,
   a `description` saying when to use them, and prose describing the
@@ -30,6 +30,16 @@
   teamwork skill also gains a short "Write for the reader" rule: a schema
   or task that ships to every user must not assume this repository's
   toolchain, this team's roles, or this session's context.
+
+### Fixed
+- The crewmen's task-list standing instructions carried a sample title that
+  read as a literal instruction ("add \"Review builder's 4th iteration\"
+  before you start"), and one reviewer added exactly that as its first task.
+  Titles are now the member's own, and the text says not to copy one out of
+  the instructions.
+
+## [0.4.0]
+### Added
 - Crewmen keep their own task lists, and the quartermaster can read them.
   Each member gets `task_add`, `task_status`, `task_remove` and
   `task_list` for a list it manages completely itself — todo, in

@@ -105,8 +105,8 @@ interface FleetMember {
 	/**
 	 * Messages waiting for this member's run. A "steer" is injected into the
 	 * run as soon as it starts (the run polls its steering queue as it begins,
-	 * so normally before its first model call); a "followUp" waits for the run
-	 * to settle.
+	 * so it is in the first model call); a "followUp" waits for the run to
+	 * settle.
 	 */
 	pendingDelivery: Array<{ text: string; mode?: "steer" | "followUp" }>;
 	/**

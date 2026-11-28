@@ -275,8 +275,8 @@ user's tree.
   rather than re-describing.
 - **Steering**: `message_member` with `steer: true` joins the member's run
   in flight: the session queues it and the run delivers it before its next
-  model call (usually before the first one, when the run is still being
-  prepared). It never waits for the run to settle and never absorbs queued
+  model call — in the first one, when the fleet holds it while the run is
+  still being prepared. It never waits for the run to settle and never absorbs queued
   follow-ups. To an idle member it starts a run. Without `steer`, the
   message waits as a follow-up. Crewmen can steer each other the same way
   with `send { steer: true }`: it joins the recipient's run instead of

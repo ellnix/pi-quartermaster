@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 ### Added
+- Steering delivery is verified against a real session, not a stub:
+  `scripts/smoke-steering.ts` builds an `AgentSession` on the faux provider
+  and records every model request. A steer injected as the run starts (the
+  fleet's held-steer path) is in the run's **first** request; a mid-run
+  steer arrives after the current turn's tool result and before the next
+  request; queued steers are drained one per model call, in send order; and
+  steering resumes a turn that produced no tool calls. The docs' "usually
+  before the first model call" hedge is gone with it.
 - A run that stops on an unrecoverable error now changes the member's
   status to `error` and files an engine report (`status: "error"`) with
   the message, so the wake digest notifies the quartermaster instead of

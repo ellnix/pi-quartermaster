@@ -15,24 +15,17 @@ from different model families.
 
 ## Shape
 
-Two read-only reviewers, two models from different families (say one
-Claude and one GPT, or one frontier and one cheap-but-thorough). No
-channel between them at first: they answer the same question separately,
-so their disagreements are information rather than convergence.
+Two read-only reviewers, no channel between them at first: they answer
+the same question separately, so their disagreements are information
+rather than convergence.
 
-Pick the pair for *difference*, not for redundancy. Two copies of the
-same model tend to miss the same things; a cheap model that is
-methodical and a frontier model that is imaginative catch different
-classes of defect.
-
-**Two different physical models, verified.** Two launches of the same
-reviewer definition can draw the same model, which defeats the point.
-Check `team_list` after convening: if both members name the same model,
-remove one and add it again, or pin the second explicitly with `model`
-on the member (a pin skips the draw and is exactly the right tool here).
-If only one suitable reviewer model is reachable, run
-paired-with-reviewer instead and say why — a second identical pass is
-cost without coverage.
+Different model families are recommended when they are available — a
+cheap model that is methodical and a frontier model that is imaginative
+catch different classes of defect. That is a recommendation, not a rule:
+model output is non-deterministic, so the same model twice can still
+produce two genuinely different readings. Convene the pair you can
+staff and let their reports say whether the second pass earned its
+cost.
 
 ## Workflow
 

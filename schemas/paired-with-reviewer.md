@@ -19,8 +19,8 @@ One read-only reviewer, one model, no channels. The quartermaster is the
 only other party: it hands over the requirement and the diff and takes
 the report back.
 
-Give the reviewer the issue text, the diff, and the command that proves
-the change (`npm run check`, the smoke script, the test file) — not your
+Give the reviewer the issue text, the diff, and the repo's own proof —
+whatever check, test or lint command the project already uses — not your
 own reasoning. A second pair of eyes that has read your conclusions is
 not a second pair of eyes. The reviewer works in the tree where the
 change lives, so it can read the files the diff touches and run the

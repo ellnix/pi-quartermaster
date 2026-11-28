@@ -1,0 +1,186 @@
+/**
+ * Smoke check for team schemas (issue #59): the shipped schema files parse,
+ * the listing script finds them without depending on the working directory,
+ * user schemas under PI_CODING_AGENT_DIR are found and listed before the
+ * shipped ones, both copies of a same-named schema are printed exactly once
+ * each (nothing is filtered), an indented `---` inside a block scalar does not
+ * end the frontmatter, and a schemas directory without frontmatter is
+ * reported rather than silently dropped.
+ *
+ *   npx tsx scripts/smoke-schemas.ts
+ */
+
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+const root = path.resolve(import.meta.dirname, "..");
+const skillDir = path.join(root, "skills", "team-strategy-assessment");
+const script = path.join(skillDir, "scripts", "list_team_schemas.cjs");
+const schemasDir = path.join(root, "schemas");
+
+const SHIPPED = [
+	"builder-with-reviewer",
+	"full-team",
+	"full-team-with-researcher",
+	"paired-with-reviewer",
+	"paired-with-two-reviewers",
+	"parallel-builders-with-reviewers",
+];
+
+let checks = 0;
+function check(ok: boolean, what: string): void {
+	checks++;
+	if (!ok) throw new Error(`FAIL: ${what}`);
+	console.log(`  ok  ${what}`);
+}
+
+/** The frontmatter lines of a markdown file, fences stripped. */
+function frontmatter(text: string): string[] {
+	const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
+	if (lines[0]?.trim() !== "---") return [];
+	const end = lines.findIndex((line, i) => i > 0 && /^---[ \t]*$/.test(line));
+	return end === -1 ? [] : lines.slice(1, end);
+}
+
+/** A key's value: inline, or the continuation lines of a block scalar. */
+function field(fm: string[], key: string): string | null {
+	const start = fm.findIndex((l) => new RegExp(`^${key}\\s*:`).test(l));
+	if (start === -1) return null;
+	const inline = fm[start].replace(new RegExp(`^${key}\\s*:\\s*`), "").trim();
+	if (inline.length > 0 && !/^[>|][+-]?$/.test(inline)) return inline;
+	const rest: string[] = [];
+	for (const line of fm.slice(start + 1)) {
+		if (line.length === 0) continue;
+		if (!/^\s/.test(line)) break;
+		rest.push(line.trim());
+	}
+	return rest.join(" ");
+}
+
+/** Run the listing script from a given cwd with a given agent dir. */
+function list(cwd: string, agentDir: string): { out: string; err: string } {
+	const run = spawnSync("node", [script], {
+		cwd,
+		env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
+		encoding: "utf8",
+	});
+	return { out: run.stdout ?? "", err: run.stderr ?? "" };
+}
+
+console.log("1. packaging");
+{
+	const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+	check(
+		(manifest.pi?.skills ?? []).includes("./skills/team-strategy-assessment"),
+		"package.json advertises the assessment skill",
+	);
+	check(fs.existsSync(path.join(skillDir, "SKILL.md")), "the skill's SKILL.md exists");
+	check(fs.existsSync(script), "the listing script exists");
+	const skill = frontmatter(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8"));
+	check(field(skill, "name") === "team-strategy-assessment", "the skill's frontmatter name matches its directory");
+	check((field(skill, "description") ?? "").length > 20, "the skill's description says when to use it");
+}
+
+console.log("2. shipped schemas");
+{
+	const names = new Set<string>();
+	for (const stem of SHIPPED) {
+		const file = path.join(schemasDir, `${stem}.md`);
+		check(fs.existsSync(file), `${stem}.md is shipped`);
+		const fm = frontmatter(fs.readFileSync(file, "utf8"));
+		check(field(fm, "name") === stem, `${stem}: frontmatter name matches the file name`);
+		const description = field(fm, "description") ?? "";
+		check(description.length > 40, `${stem}: description says when to use it`);
+		check(!names.has(stem), `${stem}: name is unique`);
+		names.add(stem);
+	}
+}
+
+console.log("3. the listing script");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qm-schemas-"));
+try {
+	// An unrelated working directory: the package's schemas must still be found.
+	const emptyAgent = path.join(tmp, "empty-agent");
+	fs.mkdirSync(emptyAgent);
+	const shipped = list(tmp, emptyAgent).out;
+	for (const stem of SHIPPED) {
+		check(shipped.includes(path.join(schemasDir, `${stem}.md`)), `lists ${stem} from an unrelated cwd`);
+	}
+	check(shipped.includes("description:"), "prints frontmatter, not just paths");
+
+	// A user schema, nested, plus a copy of a shipped one and a broken file.
+	const agent = path.join(tmp, "agent");
+	const userSchemas = path.join(agent, "team", "schemas");
+	fs.mkdirSync(path.join(userSchemas, "nested"), { recursive: true });
+	fs.writeFileSync(
+		path.join(userSchemas, "nested", "my-own.md"),
+		"---\nname: my-own\ndescription: local shape\n---\nbody\n",
+	);
+	fs.writeFileSync(
+		path.join(userSchemas, "paired-with-reviewer.md"),
+		"---\nname: paired-with-reviewer\ndescription: my local copy\n---\nbody\n",
+	);
+	fs.writeFileSync(path.join(userSchemas, "broken.md"), "no frontmatter here\n");
+	fs.writeFileSync(path.join(userSchemas, "empty.md"), "---\n---\nbody\n");
+	const { out, err } = list(tmp, agent);
+	check(out.includes("my-own.md"), "finds a nested user schema");
+	check(out.includes("local shape"), "prints the user schema's frontmatter");
+	// Nothing is filtered: the user's copy and the shipped one are both listed,
+	// so the reader can choose between them.
+	check(out.includes("my local copy"), "lists the user's copy of a shipped schema");
+	check(out.includes(path.join(root, "schemas", "paired-with-reviewer.md")), "lists the shipped copy too");
+	check(
+		out.split("\n").filter((line) => line.endsWith("paired-with-reviewer.md")).length === 2,
+		"both copies are printed exactly once each",
+	);
+	check(err.includes("broken.md") && err.includes("no frontmatter"), "warns on stderr about a file with broken frontmatter");
+	check(err.includes("empty.md") && err.includes("empty frontmatter"), "warns on stderr about empty frontmatter");
+	check(!out.includes("broken.md") && !out.includes("empty.md"), "the warnings do not pollute the listing");
+
+	// An indented `---` inside a literal block description is content, not the
+	// closing fence: the rest of the frontmatter must still print, the body not.
+	fs.writeFileSync(
+		path.join(userSchemas, "rule.md"),
+		"---\nname: with-rule\ndescription: |-\n  first line\n  ---\n  second line\n---\nBODY TEXT\n",
+	);
+	const ruleOut = list(tmp, agent).out;
+	check(ruleOut.includes("second line"), "an indented --- inside a block scalar does not end the frontmatter");
+	check(!ruleOut.includes("BODY TEXT"), "the body stays out of the listing");
+
+	// The user's schemas come before the shipped ones.
+	const orderOut = list(tmp, agent).out;
+	const firstUser = orderOut.indexOf(path.join(userSchemas, "nested", "my-own.md"));
+	const firstShipped = orderOut.indexOf(path.join(root, "schemas"));
+	check(firstUser !== -1 && firstShipped !== -1 && firstUser < firstShipped, "lists the user's schemas before the shipped ones");
+
+	// Deep nesting is still recursive: the walk has no depth cap.
+	const deep = path.join(userSchemas, "a", "b", "c", "d", "e", "f", "g");
+	fs.mkdirSync(deep, { recursive: true });
+	fs.writeFileSync(path.join(deep, "deep.md"), "---\nname: deep\ndescription: seven levels down\n---\n");
+	check(list(tmp, agent).out.includes("deep.md"), "lists a schema seven directories deep");
+
+	// A symlinked schema file is listed (schemas kept in a dotfiles repo), a
+	// directory symlink is not followed (it can loop).
+	const linked = path.join(userSchemas, "linked.md");
+	fs.symlinkSync(path.join(userSchemas, "nested", "my-own.md"), linked);
+	const linkedOut = list(tmp, agent).out;
+	check(linkedOut.includes("linked.md"), "lists a symlinked schema file");
+
+	// PI_CODING_AGENT_DIR with a leading ~ expands, as pi expands it.
+	const homeDir = fs.mkdtempSync(path.join(os.homedir(), ".qm-schemas-"));
+	try {
+		const homeSchemas = path.join(homeDir, "team", "schemas");
+		fs.mkdirSync(homeSchemas, { recursive: true });
+		fs.writeFileSync(path.join(homeSchemas, "tilde.md"), "---\nname: tilde\ndescription: expanded\n---\n");
+		const tildeOut = list(tmp, `~/${path.basename(homeDir)}`).out;
+		check(tildeOut.includes("tilde.md"), "expands a leading ~ in PI_CODING_AGENT_DIR");
+	} finally {
+		fs.rmSync(homeDir, { recursive: true, force: true });
+	}
+} finally {
+	fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+console.log(`\n${checks} checks passed.`);

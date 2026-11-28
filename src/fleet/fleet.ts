@@ -1701,7 +1701,7 @@ function assembleSpawnPrompt(
 		"- The list is wholly yours: the Quartermaster never edits it, and it never pings it.",
 		"- Only the Quartermaster can see it, not other crewmates.",
 		"- Keep it current as you go. It is how the Quartermaster knows you are working between reports: an empty or stale list reads as a stalled member, and can lead the Quartermaster to debug the system and possibly terminate the session.",
-		"- Even one task is a list: add \"Review builder's 4th iteration\" before you start, and add tasks as you find them (\"Check whether the auth flow is secure\").",
+		"- Even one task is a list: name your own first task before you start, and add tasks as you find them. Titles are concrete and short (\"Check whether the auth flow is secure\"); never copy a title out of these instructions.",
 		"- Mark a task done the moment it is. Done tasks may stay on the list until you remove them.",
 		"- A task is a few words, not a report.",
 	];

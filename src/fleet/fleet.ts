@@ -1074,11 +1074,14 @@ export class Fleet {
 		const overBudget = behavior === "steer" && this.steerBudgetLeft(recipient) === 0;
 		const steering = behavior === "steer" && !overBudget;
 		const steeringNote = steering ? " — a steering message, delivered before your next model call" : "";
-		// How to answer: the reverse channel, when the wiring has one.
-		const back = [...this.channels.values()].find((c) => !c.closed && c.from === to && c.to === from);
+		// How to answer: every open reverse channel, so ambiguity is shown rather
+		// than resolved by picking one (and naming none is right when none exists).
+		const backIds = [...this.channels.values()]
+			.filter((c) => !c.closed && c.from === to && c.to === from)
+			.map((c) => c.id);
 		const framing = [
 			`A message${id ? ` (${id})` : ""} arrives via ${channel === "quartermaster" ? "the Quartermaster" : `the ${channelLabel} mailbox`} from ${from}${steeringNote}.`,
-			back ? `Reply on ${back.id} if an answer is needed.` : "",
+			backIds.length > 0 ? `Reply on ${backIds.join(" or ")} if an answer is needed.` : "",
 			preamble ? `\n${preamble}\n` : "",
 		]
 			.filter((line) => line.length > 0)
@@ -1653,10 +1656,10 @@ function assembleSpawnPrompt(
 			"These are the Quartermaster's own channels, sanctioned for this deployment. Using them is part of the work, not a courtesy: a crewmate is the cheapest source of what a crewmate knows.",
 			"",
 			"HOW TO USE THEM:",
-			"- Ask before you assume. If your work turns on what a crewmate knows, decided, or is about to do, send one focused question and say what you will do with the answer. A question routed through the Quartermaster costs a turn and loses the answer.",
+			"- Ask before you assume. If your work turns on what a crewmate knows, decided, or is about to do, send one focused question and say what you will do with the answer. Routed through the Quartermaster it costs a turn and comes back as a relay.",
 			"- Answer where you were asked. A message that reaches you is work: reply on that channel (steer: true if they are blocked on you), not in your report. The report is the outcome for the Quartermaster; the answer belongs to the person who asked.",
 			"- Disagree on the channel, with evidence. A disagreement you settle is a better report than two that contradict each other. Two exchanges is usually enough; if you still disagree, say so in your report — an unresolved disagreement is itself a finding.",
-			"- Claim shared resources before you use them — a test run, a dev database, an API quota, a build — and say when you are done. Avoiding a collision between crewmates is your job, not the Quartermaster's to arbitrate.",
+			"- Claim shared resources before you use them — a test run, a dev database, an API quota, a build — and say when you are done. If you share one with a crewmate you have no channel to, say so in your report instead of guessing.",
 			"- One subject per message, cite the id you are answering (m3), and do not restate your report.",
 			"The recipient already knows who you are: no introductions, no pleasantries.",
 		);
@@ -1668,7 +1671,7 @@ function assembleSpawnPrompt(
 			lines.push(`- ${ch.id} <- ${ch.from}${purpose ? `: ${purpose}` : ""}`);
 		}
 		lines.push(
-			"An arriving message carries its id and, when one exists, the channel to reply on. Answer it before you finish the current step if it is a decision you need; otherwise carry on and answer when it does not block you — on the channel, not in your report.",
+			"An arriving message carries its id and, when one exists, the channel to reply on. A message that arrives while you are running is delivered when the run settles (a steered one at your next model call): answer it before you start the next step if it is a decision you need, otherwise carry on and answer when it does not block you — on the channel, not in your report.",
 		);
 	}
 	if (workspace.length > 0) lines.push("", ...workspace);

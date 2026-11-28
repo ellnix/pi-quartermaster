@@ -153,9 +153,11 @@ relay". Two kinds of work justify a channel:
   collide, and you find out from the failures.
 
 Steward it the same way: read the channel log rather than relay questions
-through yourself, treat a settled disagreement as evidence for the
-rating, and stop a ping-pong that has run past a couple of exchanges —
-that is a decision for you, not a message for them.
+through yourself, and stop a ping-pong that has run past a couple of
+exchanges — that is a decision for you, not a message for them. The log
+is also the evidence: a member that asked, answered, and changed its mind
+is doing the work the rating bands reward, so rate from what you read
+rather than from a report that arrived polished.
 
 ### 3. Exploration first
 
@@ -284,9 +286,10 @@ user's tree.
 - **"Unread" reports** counts only those you have not read with
   `read_channel "reports"`; reading marks them read.
 - **Clarifications flow through mailboxes; reports flow to you.** A crew
-  that talks to its pair and only reports the outcome is working
-  correctly — do not read a quiet mailbox as an unused one; read the log.
-  Relay pointers, never prose. Mailbox traffic stays on demand — read channels
+  that discussed on the channel and reports the refined outcome is doing
+  it right; one that reports without ever using its channel is not, and
+  a quiet channel is not proof either way — read the log. Relay
+  pointers, never prose. Mailbox traffic stays on demand — read channels
   with `read_channel`; the logs are plain JSONL, so read them with your
   own tools and run any analysis you like. Reports and permission asks
   do arrive as short **wake digests** (ids, members, one-line summaries)

@@ -16,7 +16,8 @@
   anti-patterns that kept pairs reporting instead of talking; the
   team-setup skill says to write a template's description as *when to use
   it* and its preamble as *the traffic shape*, since both are read by the
-  crew.
+  crew. A message names every open reverse channel when the wiring has
+  more than one, and none when it has no way back.
 - Steering delivery is verified against a real session, not a stub:
   `scripts/smoke-steering.ts` builds an `AgentSession` on the faux provider
   and records every model request. A steer injected as the run starts (the

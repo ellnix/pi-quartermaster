@@ -1185,7 +1185,15 @@ ok("dissolve does not double-dispose a removed member", !log.includes("dispose b
 		dispose() {},
 	};
 	spawnFleet.members.set("builder", { name: "builder", agent: def("builder", spec), spec, modelId: "p/b", session: builderSession, state: "unstarted", pendingDelivery: [], notices: [] });
-	spawnFleet.members.set("reviewer", { name: "reviewer", agent: def("reviewer", spec), spec, modelId: "p/r", session: { async prompt() {} }, state: "unstarted", pendingDelivery: [], notices: [] });
+	const reviewerInbox: any = {
+		async prompt(text: string, options?: any) {
+			spawned.push(text);
+			options?.preflightResult?.("queued");
+		},
+		async abort() {},
+		dispose() {},
+	};
+	spawnFleet.members.set("reviewer", { name: "reviewer", agent: def("reviewer", spec), spec, modelId: "p/r", session: reviewerInbox, state: "unstarted", pendingDelivery: [], notices: [] });
 	spawnFleet.openChannel({ name: "ask", from: "builder", to: "reviewer" }, true);
 	spawnFleet.message("builder", "start", false);
 	await settle();
@@ -1201,6 +1209,29 @@ ok("dissolve does not double-dispose a removed member", !log.includes("dispose b
 			standing.includes("Answer where you were asked") &&
 			standing.includes("Claim shared resources"),
 	);
+	// The receiving end: its listing says why the channel exists too.
+	spawnFleet.message("reviewer", "start", false);
+	await settle();
+	const receiving = spawned[1] ?? "";
+	ok(
+		"an inbound channel is listed with its purpose",
+		receiving.includes("CHANNELS THAT MAY DELIVER TO YOU") &&
+			receiving.includes("ask__builder--reviewer <- builder: ask the reviewer to qualify a finding before you report it"),
+	);
+	// No channel, no protocol: a solo member is not told to use mailboxes.
+	const soloSession: any = {
+		async prompt(text: string, options?: any) {
+			spawned.push(text);
+			options?.preflightResult?.("queued");
+		},
+		async abort() {},
+		dispose() {},
+	};
+	spawnFleet.members.set("solo", { name: "solo", agent: def("solo", spec), spec, modelId: "p/solo", session: soloSession, state: "unstarted", pendingDelivery: [], notices: [] });
+	spawnFleet.message("solo", "start", false);
+	await settle();
+	const solo = spawned[2] ?? "";
+	ok("a member with no channels gets no mailbox protocol", !solo.includes("HOW TO USE THEM") && !solo.includes("CHANNELS"));
 	fs.rmSync(spawnFleet.recordPath, { recursive: true, force: true });
 }
 
@@ -1235,7 +1266,45 @@ ok("dissolve does not double-dispose a removed member", !log.includes("dispose b
 		"with one, it names it",
 		inbox.length === 2 && inbox[1].includes("Reply on ask__answerer--asker"),
 	);
+	// A closed reverse channel is not a reply path.
+	relay.closeMailbox({ channel: "ask__answerer--asker" });
+	relay.routeSend(relay.members.get("asker"), "ask__asker--answerer", "closed back?", false);
+	await settle();
+	ok("a closed reverse channel is not offered", inbox.length === 3 && !inbox[2].includes("Reply on"));
+	// Two reverse channels: name both rather than pick one arbitrarily.
+	const twoWay: any = {
+		agents: new Map([["asker", def("asker")], ["answerer", def("answerer")]]),
+		mailboxes: new Map([
+			["ask", { name: "ask", description: "d1", preamble: "", source: "user", filePath: "" }],
+			["note", { name: "note", description: "d2", preamble: "", source: "user", filePath: "" }],
+		]),
+		models: new Map(),
+		authority: {},
+		worktrees: DEFAULT_WORKTREES,
+		warnings: [],
+	};
+	const both: any = new Fleet({} as any, twoWay, {} as any, {} as any);
+	both.teamId = "t-both";
+	both.recordPath = fs.mkdtempSync(`${os.tmpdir()}/qm-both-`);
+	const bothInbox: string[] = [];
+	both.members.set("asker", { name: "asker", agent: def("asker"), spec, modelId: "p/a", session: { async prompt() {} }, state: "idle", pendingDelivery: [], notices: [] });
+	both.members.set("answerer", { name: "answerer", agent: def("answerer"), spec, modelId: "p/b", session: { async prompt(text: string, options?: any) { bothInbox.push(text); options?.preflightResult?.("queued"); } , async abort() {}, } , state: "idle", pendingDelivery: [], notices: [] });
+	both.openChannel({ name: "ask", from: "asker", to: "answerer" }, true);
+	both.openChannel({ name: "ask", from: "answerer", to: "asker" }, true);
+	both.openChannel({ name: "note", from: "answerer", to: "asker" }, true);
+	both.routeSend(both.members.get("asker"), "ask__asker--answerer", "which way back?", false);
+	await settle();
+	ok(
+		"two reverse channels are both named",
+		bothInbox.length === 1 && bothInbox[0].includes("ask__answerer--asker") && bothInbox[0].includes("note__answerer--asker"),
+	);
+	// A Quartermaster message has no reply channel to name.
+	inbox.length = 0;
+	relay.message("answerer", "from the quartermaster", false);
+	await settle();
+	ok("a message from the Quartermaster names no reply channel", inbox.length === 1 && !inbox[0].includes("Reply on"));
 	fs.rmSync(relay.recordPath, { recursive: true, force: true });
+	fs.rmSync(both.recordPath, { recursive: true, force: true });
 }
 
 for (const [label, pass] of checks) console.log(`  ${label}: ${pass ? "ok" : "WRONG"}`);

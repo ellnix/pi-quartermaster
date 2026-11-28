@@ -83,28 +83,21 @@
   score or cost floors that were not applied. The choice still wins, but
   you hear what it skipped.
 
-- Mailbox sends steer by default: a crewman's `send` joins the
-  recipient's run in flight — delivered at its next model call, held while
-  the run is prepared, starting a run if the member is idle — so a
-  question and its answer do not each cost a whole run. `wait: true` asks
-  for the old behaviour and delivers only when the recipient is idle. A
-  run window takes at most three such interruptions; further ones queue as
-  follow-ups. The quartermaster's `message_member` keeps its own default
-  (wait until idle, `steer: true` to interrupt): its messages are
-  directives for the whole task, not conversation. The channel log now
-  distinguishes a steer from a sender-asked wait, and a stale `steer`
-  argument is still honoured by its old meaning and called out in the
-  receipt. A quartermaster steer's receipt now says "(steering)" only when
-  it was actually steered or held, not when the budget queued it. Across runs a
-  steered exchange is still bounded only by the runs themselves — every
-  reply costs a run, as any follow-up would. The traffic log records which
-  sends were steers, the recipient's framing says when a message is
-  steering (and not when the budget queued it), and the sender's receipt
-  says what the engine actually did (started, steered, held, queued). The
-  receipt reflects that decision at send time: a prompt an extension or
-  input hook consumes before it runs does not update it.
-
 ### Changed
+- Mailbox sends steer by default: a crewman's `send` joins the
+  recipient's run (delivered at its next model call, held while the run is
+  prepared, starting the member if idle), so a question and its answer do
+  not each cost a whole run. `wait: true` asks for the old behaviour and
+  delivers once the run settles — or at once, starting the member, when it
+  is idle or unstarted. A run window takes at most three interruptions in
+  total, whoever sends them; after that a message queues, and the send
+  result says so. The channel log distinguishes a steer from a
+  sender-asked wait, a stale `steer` argument is still honoured by its old
+  meaning and called out in the receipt, and the quartermaster's
+  `message_member` keeps its own default (wait until idle, `steer: true`
+  to interrupt) because its messages are directives for the whole task.
+  A quartermaster steer's receipt now says "(steering)" only when it was
+  actually steered or held, not when the budget queued it.
 - Ratings are banded, and the quartermaster is held to the bands:
   `[0, 0.4)` less than competent, `[0.4, 0.6)` satisfactory (the task to
   the letter), `[0.6, 0.8)` beyond the task, `[0.8, 1]` outstanding

@@ -1221,6 +1221,14 @@ ok("dissolve does not double-dispose a removed member", !log.includes("dispose b
 		workspace: () => undefined,
 	});
 	const wiredSend = wiredTools.find((t: any) => t.name === "send") as any;
+	// No smoke test convenes a real session, so the production hook is only
+	// reachable in source: pin it, because dropping `wait` there would restore
+	// the old default with every behavioural test still green.
+	const fleetSource = fs.readFileSync(new URL("../src/fleet/fleet.ts", import.meta.url), "utf8");
+	ok(
+		"the fleet hook forwards wait to routeSend",
+		/onSend: \(mailbox, body, wait\) =>\s*this\.routeSend\(member, mailbox, body, wait\)/.test(fleetSource),
+	);
 	const joined = await wiredSend.execute("e1", { mailbox: "ask__asker--peer", body: "join me" });
 	await settle();
 	ok(

@@ -374,8 +374,11 @@ anthropic/claude-opus-4-8:
   asks for the old behaviour — the message waits until the recipient is
   idle — for background that can wait. A run window takes at most three
   interruptions; further messages queue as follow-ups, and the receipt
-  says which happened. Across runs an exchange is still bounded only by
-  the runs themselves. The quartermaster's own `message_member` keeps the
+  says which happened, and the channel log records it (steer, asked to
+  wait, or budget-forced). A `steer` argument from a prompt written before
+  the flip is still honoured by its old meaning and the receipt says the
+  flag is gone. Across runs an exchange is still bounded only by the runs
+  themselves. The quartermaster's own `message_member` keeps the
   opposite default: its messages are directives applied to the whole
   task, so it interrupts only when it says `steer: true`.
 

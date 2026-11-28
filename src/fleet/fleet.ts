@@ -73,6 +73,19 @@ interface FleetMember {
 	 * whenever a run settles.
 	 */
 	preparing?: boolean;
+	/**
+	 * Prompt admissions still in flight: dispatched, no preflight verdict yet.
+	 * A prompt deferred by the session's settle window has not been admitted,
+	 * so its settle must not be read as the member's run ending.
+	 */
+	admits?: number;
+	/**
+	 * Starts the session admitted ("started") that have not announced
+	 * themselves with `agent_start` yet. A real run always emits `agent_start`
+	 * before its settle; a start the agent refuses never does, so a settle while
+	 * this is positive is that refused start's `finally`, not a run's end.
+	 */
+	pendingStarts?: number;
 	/** The last assistant message of the current run, from its own events. */
 	runAssistant?: Extract<AgentMessage, { role: "assistant" }>;
 	/** The session's events are subscribed once per member. */
@@ -133,6 +146,13 @@ const DEFAULT_TOOLS = ["read", "ls", "find", "grep"];
  * nothing to damp the loop; this bounds it without silencing steering.
  */
 const MAX_STEERS_PER_RUN = 3;
+
+/**
+ * The agent's own ordering refusal ({@link import("@earendil-works/pi-agent-core").Agent.prompt}):
+ * another prompt for the same session was already starting. The session's
+ * `isStreaming` is false during that window, so the fleet cannot see it.
+ */
+const BUSY_REFUSAL = /^Agent is already processing a prompt\b/;
 
 /** How a model's provenance is named in an error: how it was resolved. */
 const MODEL_SOURCE_LABEL: Record<ModelSource, string> = {
@@ -519,6 +539,9 @@ export class Fleet {
 		switch (event.type) {
 			case "agent_start": {
 				member.runs = (member.runs ?? 0) + 1;
+				// The start that was admitted announced itself: its settle will be
+				// a real run end.
+				if ((member.pendingStarts ?? 0) > 0) member.pendingStarts = (member.pendingStarts ?? 0) - 1;
 				member.runAssistant = undefined;
 				member.state = "working";
 				// A steer held while the run was only being prepared goes in now:
@@ -529,7 +552,8 @@ export class Fleet {
 					member.pendingDelivery = member.pendingDelivery.filter((m) => m.mode !== "steer");
 					for (const steer of steers) {
 						// A refused injection re-holds the steer rather than losing it.
-						this.dispatch(member, "delivery", steer.text, "steer", () => member.pendingDelivery.unshift(steer));
+						const reholdSteer = () => member.pendingDelivery.unshift(steer);
+						this.dispatch(member, "delivery", steer.text, "steer", reholdSteer, reholdSteer);
 					}
 				}
 				return;
@@ -540,10 +564,27 @@ export class Fleet {
 				if (event.message.role === "assistant") member.runAssistant = event.message;
 				return;
 			case "agent_settled": {
+				// A prompt the session deferred has not been admitted yet, and the
+				// member is not running: this settle cannot be its run ending, and
+				// nothing may flush into the admission that is about to happen.
+				// While the member *is* working, a pending admission is a delivery
+				// queued into that run, and the settle is the run's own end.
+				if ((member.admits ?? 0) > 0 && member.state !== "working") return;
+				// A start the session admitted can still be refused by the agent —
+				// and the settle it emits in its `finally` arrives *before* the
+				// rejection does. A real run announces itself with `agent_start`
+				// first, so a settle while an admitted start is still pending is a
+				// refused start, not a run's end: reading it as one would flip the
+				// member to idle and re-flush its queue while another run is live.
+				if ((member.pendingStarts ?? 0) > 0) {
+					member.pendingStarts = (member.pendingStarts ?? 0) - 1;
+					member.preparing = (member.admits ?? 0) > 0 || (member.pendingStarts ?? 0) > 0;
+					return;
+				}
 				// The run is over even before its prompt's promise resolves; a
 				// message arriving in that gap must not be queued behind a run
 				// that no longer exists.
-				member.preparing = false;
+				member.preparing = (member.admits ?? 0) > 0;
 				member.steersInRun = 0;
 				const failure = this.runFailure(member);
 				if (failure) {
@@ -551,7 +592,11 @@ export class Fleet {
 					return;
 				}
 				member.state = "idle";
-				this.flushDeliveries(member);
+				// Still inside the session's settle: a prompt sent from here is
+				// deferred, and the session drops every deferred action after one
+				// throws — an admission that would never close. Deliver once the
+				// window is behind us.
+				setTimeout(() => this.flushDeliveries(member), 0);
 				return;
 			}
 			default:
@@ -565,26 +610,84 @@ export class Fleet {
 	 * rejection is the input being refused — before a run (no model, no auth,
 	 * compaction in progress), or a delivery that never reached a busy member.
 	 */
-	private track(member: FleetMember, what: string, run: () => Promise<unknown>, restore?: () => void): void {
+	private track(
+		member: FleetMember,
+		what: string,
+		run: () => Promise<unknown>,
+		opts: {
+			restore?: () => void;
+			requeue?: () => void;
+			runsAtDispatch?: number;
+			input?: string;
+			closeAdmit?: (started: boolean) => void;
+			startedAdmit?: () => boolean;
+		} = {},
+	): void {
+		const { restore, requeue } = opts;
 		const gone = () => member.state === "removed" || member.state === "dissolved";
 		if (member.session) this.observe(member, member.session);
 		member.preparing = true;
+		member.admits = (member.admits ?? 0) + 1;
 		let started: Promise<unknown>;
 		try {
 			started = run();
 		} catch (err) {
 			// A prompt that throws before returning a promise (a session that
 			// vanished, say) must not escape into the caller's tool call.
-			member.preparing = false;
+			(opts.closeAdmit ?? ((started: boolean) => this.endAdmit(member, started)))(false);
 			restore?.();
 			this.failRun(member, what, err instanceof Error ? err.message : String(err));
 			return;
 		}
 		void started.catch((err: unknown) => {
-			member.preparing = false;
+			(opts.closeAdmit ?? ((started: boolean) => this.endAdmit(member, started)))(false);
 			if (gone()) return;
-			restore?.();
 			const error = err instanceof Error ? err.message : String(err);
+			// The session can throw between "started" and the run it promised:
+			// session bookkeeping after the preflight is outside `_startRun`'s
+			// try, so neither `agent_start` nor a settle follows. Nothing will
+			// consume that pending start, so the member would stay gated forever.
+			if (
+				!BUSY_REFUSAL.test(error) &&
+				opts.startedAdmit?.() &&
+				(member.pendingStarts ?? 0) > 0 &&
+				// Only a start that never became a run: a throw inside the try
+				// after the run began has already had its pending start consumed.
+				(member.runs ?? 0) === (opts.runsAtDispatch ?? 0)
+			) {
+				member.pendingStarts = (member.pendingStarts ?? 0) - 1;
+				member.preparing = (member.admits ?? 0) > 0 || (member.pendingStarts ?? 0) > 0;
+			}
+			// The SDK's settle window has no flag the fleet can see: it clears
+			// `isStreaming` and runs our settle listener before its own deferred
+			// prompt has started. A delivery dispatched in that gap is refused by
+			// the agent as "already processing". Nothing failed, so put the input
+			// back where it came from; the next settle delivers it.
+			//
+			// Only when no run has started since this dispatch. Once one has, the
+			// refusal is not about this input — it is a deferred prompt's rejection
+			// surfacing through the finished run's `_startRun` — and putting the
+			// input back would deliver an already-run message twice.
+			if (BUSY_REFUSAL.test(error)) {
+				// Its settle has already been handled (the rejected start emits one
+				// in its `finally` before the rejection surfaces), and the pending
+				// start it consumed was the classification. Here only the input's
+				// fate is left: put it back if no run has started since dispatch.
+				if ((member.runs ?? 0) === (opts.runsAtDispatch ?? 0)) {
+					if (requeue) requeue();
+					else restore?.();
+					return;
+				}
+				// The session's events carry no input identity, so the engine cannot
+				// say whose prompt was refused. Rather than guess (and risk delivering
+				// a message twice), report what this dispatch was carrying: if it never
+				// arrived, the quartermaster can send it again from the note.
+				const carried = opts.input ?? "";
+				member.note = `${what}: the session refused a prompt while another was starting (input not assumed delivered): ${carried.slice(0, 160)}${carried.length > 160 ? "…" : ""}`;
+				this.fileError(member, member.note);
+				return;
+			}
+			restore?.();
 			// The run's own outcome is filed when it settles; this is what the
 			// session refused before or beyond that run.
 			if (member.state === "error") return;
@@ -601,6 +704,17 @@ export class Fleet {
 	}
 
 	/**
+	 * Close a prompt admission. "started" keeps `preparing` set until the run's
+	 * settle releases it; anything else releases it now unless another prompt
+	 * is still being admitted.
+	 */
+	private endAdmit(member: FleetMember, runStarted: boolean): void {
+		member.admits = Math.max(0, (member.admits ?? 0) - 1);
+		if (runStarted) member.pendingStarts = (member.pendingStarts ?? 0) + 1;
+		member.preparing = (member.admits ?? 0) > 0 || (member.pendingStarts ?? 0) > 0;
+	}
+
+	/**
 	 * Dispatch one prompt, in one place, so every input carries the same
 	 * posture: a `streamingBehavior` (a session that is busy after all queues
 	 * the input instead of refusing it) and the SDK's own dispatch verdict as
@@ -614,9 +728,21 @@ export class Fleet {
 		text: string,
 		behavior: "steer" | "followUp",
 		restore?: () => void,
+		requeue?: () => void,
 	): void {
 		const session = member.session;
 		if (!session) return;
+		const runsAtDispatch = member.runs ?? 0;
+		// One admission, closed once: a refused start reports "started" first,
+		// then rejects, and closing twice would undercount the admissions.
+		let closed = false;
+		let started = false;
+		const closeAdmit = (isStart: boolean) => {
+			if (closed) return;
+			closed = true;
+			started = isStart;
+			this.endAdmit(member, isStart);
+		};
 		this.track(
 			member,
 			what,
@@ -624,7 +750,7 @@ export class Fleet {
 				session.prompt(text, {
 					streamingBehavior: behavior,
 					preflightResult: (disposition) => {
-						if (disposition !== "started") member.preparing = false;
+						closeAdmit(disposition === "started");
 						if (disposition !== "handled") return;
 						// Consumed without a run: a steer it carried never reached one,
 						// so its slot in the budget comes back.
@@ -632,7 +758,7 @@ export class Fleet {
 						this.heldSteersWithoutRun(member, what);
 					},
 				}),
-			restore,
+			{ restore, requeue, runsAtDispatch, input: text, closeAdmit, startedAdmit: () => started },
 		);
 	}
 
@@ -822,7 +948,9 @@ export class Fleet {
 			team,
 			this.workspaceLines(member),
 		);
-		this.dispatch(member, "run", prompt, "followUp");
+		this.dispatch(member, "run", prompt, "followUp", undefined, () =>
+			member.pendingDelivery.unshift({ text: prompt, mode: "followUp" }),
+		);
 	}
 
 	/**
@@ -971,7 +1099,7 @@ export class Fleet {
 			};
 			if (recipient.state === "working") {
 				// The run is active: the session queues it for the next model call.
-				this.dispatch(recipient, "delivery", text, "steer", rehold);
+				this.dispatch(recipient, "delivery", text, "steer", rehold, rehold);
 				return "steered";
 			}
 			if (recipient.preparing || recipient.state === "convening") {
@@ -988,7 +1116,7 @@ export class Fleet {
 				return "started";
 			}
 			// Idle or errored: the steer starts a run and is its first input.
-			this.dispatch(recipient, "delivery", text, "steer", rehold);
+			this.dispatch(recipient, "delivery", text, "steer", rehold, rehold);
 			return "started";
 		}
 
@@ -1007,8 +1135,11 @@ export class Fleet {
 			this.startMember(recipient, outgoing);
 			return "started";
 		}
-		// Idle or errored: a fresh run.
-		this.dispatch(recipient, "delivery", outgoing, "followUp", restore);
+		// Idle or errored: a fresh run. On the SDK's ordering refusal the whole
+		// merged text is put back as one queued message, not just `waiting`.
+		this.dispatch(recipient, "delivery", outgoing, "followUp", restore, () =>
+			recipient.pendingDelivery.unshift({ text: outgoing, mode: "followUp" }),
+		);
 		return "started";
 	}
 
@@ -1017,7 +1148,14 @@ export class Fleet {
 		return Math.max(0, MAX_STEERS_PER_RUN - (member.steersInRun ?? 0));
 	}
 
-	private flushDeliveries(member: FleetMember): void {
+	private flushDeliveries(member: FleetMember, tries = 0): void {
+		if (member.state === "removed" || member.state === "dissolved" || !member.session) return;
+		// A prompt is being admitted: delivering now would race the very
+		// admission this queue waited behind. Come back once it has a verdict.
+		if (member.preparing && tries < 50) {
+			setTimeout(() => this.flushDeliveries(member, tries + 1), 1);
+			return;
+		}
 		const next = member.pendingDelivery.shift();
 		if (!next || !member.session) return;
 		// A re-held steer flushed here is the first input of the next run window:
@@ -1026,7 +1164,11 @@ export class Fleet {
 		// The session queues this itself if a run is still settling; its events
 		// will then decide the member's state. A refusal puts the message back
 		// at the head: it has left the queue, and losing it silently is worse.
-		this.dispatch(member, "delivery", next.text, next.mode === "steer" ? "steer" : "followUp", () => member.pendingDelivery.unshift(next));
+		const putBack = () => {
+			if (next.mode === "steer") member.steersInRun = Math.max(0, (member.steersInRun ?? 0) - 1);
+			member.pendingDelivery.unshift(next);
+		};
+		this.dispatch(member, "delivery", next.text, next.mode === "steer" ? "steer" : "followUp", putBack, putBack);
 	}
 
 	/**

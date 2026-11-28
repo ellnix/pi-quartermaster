@@ -200,10 +200,12 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 				listeners.push(listener);
 				return () => {};
 			},
-			async prompt(_text: string) {
+			async prompt(_text: string, options?: any) {
 				// A refusal before a run (no auth, no model) starts nothing; a run
-				// announces itself with agent_start and ends with agent_settled.
+				// announces itself with agent_start and ends with agent_settled. The
+				// session reports the admission first, as the real one does.
 				if (outcome === "reject") throw new Error("websocket closed");
+				options?.preflightResult?.("started");
 				emit({ type: "agent_start" });
 				const message = {
 					role: "assistant",
@@ -496,10 +498,11 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 				listeners.push(listener);
 				return () => {};
 			},
-			async prompt(text: string) {
+			async prompt(text: string, options?: any) {
 				prompts.push(text);
 				// The first run spends time preparing before agent_start.
 				if (prompts.length === 1) await new Promise<void>((r) => (release = r));
+				options?.preflightResult?.("started");
 				emit({ type: "agent_start" });
 				const message = { role: "assistant", content: [], stopReason: "stop" };
 				emit({ type: "message_end", message });
@@ -541,6 +544,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 					throw new Error("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
 				}
 				delivered.push(text);
+				options?.preflightResult?.("started");
 			},
 			async abort() {},
 			dispose() {},
@@ -552,6 +556,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 		const race = runs.members.get("race");
 		ok("a busy session queues the first input instead of refusing it", race.state !== "error" && delivered.length === 1 && readReports(runs.recordPath).length === reportsBefore);
 		session.active = false;
+
 		emit({ type: "agent_start" });
 		emit({ type: "agent_settled", aborted: false });
 		await settle();
@@ -622,6 +627,7 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	const overBudgetEntry = mail.members.get("recipient").pendingDelivery.find((m: any) => m.text.includes("steer 4"));
 	ok("an over-budget steer is framed as a follow-up, not a steer", overBudgetEntry !== undefined && !overBudgetEntry.text.includes("steering message"));
 	// The budget is per run window: a settlement gives the next run a fresh one.
+	mail.onSessionEvent(mail.members.get("recipient"), { type: "agent_start" });
 	mail.onSessionEvent(mail.members.get("recipient"), { type: "agent_settled", aborted: false });
 	await settle();
 	mail.members.get("recipient").state = "working";
@@ -655,6 +661,257 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	// A member with no session is not told a message was sent.
 	mail.members.set("no-session", { name: "no-session", agent: def("no-session"), spec, modelId: "p/ns", state: "error", pendingDelivery: [], notices: [] });
 	ok("a message to a member with no session is refused", !mail.message("no-session", "hi", false).ok);
+
+	// #46: the SDK's settle window has no flag the fleet can see — `isStreaming`
+	// is false and the fleet's own state says idle while a deferred prompt is
+	// already starting. A delivery refused in that gap is ordering, not failure:
+	// it goes back where it came from, whole, and the next settle delivers it.
+	{
+		const accepted: string[] = [];
+		let refuse = true;
+		let settlingMember: any;
+		const session: any = {
+			async prompt(text: string, options?: any) {
+				if (refuse) {
+					refuse = false;
+					// The refused start reports "started", emits its own settle in
+					// `_startRun`'s finally, and only then does the rejection reach
+					// the fleet. The test models that order, not the convenient one.
+					options?.preflightResult?.("started");
+					mail.onSessionEvent(settlingMember, { type: "agent_settled", aborted: false });
+					throw new Error("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion.");
+				}
+				accepted.push(text);
+				options?.preflightResult?.("started");
+			},
+			async abort() {},
+		};
+		settlingMember = {
+			name: "settling",
+			agent: def("settling"),
+			spec,
+			modelId: "p/settling",
+			session,
+			state: "idle",
+			pendingDelivery: [],
+			notices: [],
+		};
+		mail.members.set("settling", settlingMember);
+		mail.openChannel({ name: "ask", from: "sender", to: "settling" }, true);
+		const reportsBefore = readReports(mail.recordPath).length;
+		const sent = mail.routeSend(sender, "ask__sender--settling", "wait for me", false);
+		await settle();
+		const settling = mail.members.get("settling");
+		ok(
+			"a delivery refused while a run is starting is queued, not failed",
+			typeof sent !== "string" &&
+				settling.state === "idle" &&
+				settling.pendingDelivery.length === 1 &&
+				settling.pendingDelivery[0].mode === "followUp" &&
+				readReports(mail.recordPath).length === reportsBefore &&
+				accepted.length === 0,
+		);
+		// The refused start's settle arrived before the rejection did; it was
+		// classified as a refused start and changed nothing.
+		ok(
+			"the refused start's own settle is not read as a run's end",
+			settling.state === "idle" && settling.pendingDelivery.length === 1 && accepted.length === 0,
+		);
+		ok(
+			"and its admission and pending start are balanced",
+			(settling.admits ?? 0) === 0 && (settling.pendingStarts ?? 0) === 0 && settling.preparing === false,
+		);
+		// The run that was starting does start; its settle flushes the queue.
+		mail.onSessionEvent(settling, { type: "agent_start" });
+		mail.onSessionEvent(settling, { type: "agent_settled", aborted: false });
+		await settle();
+		ok(
+			"and the next settle delivers the re-queued message",
+			accepted.length === 1 && accepted[0].includes("wait for me") && settling.pendingDelivery.length === 0,
+		);
+		// That run starts and ends too, so the gate is released before the steer.
+		mail.onSessionEvent(settling, { type: "agent_start" });
+		mail.onSessionEvent(settling, { type: "agent_settled", aborted: false });
+		await settle();
+		// A refused steer comes back whole and gives its budget slot back.
+		refuse = true;
+		mail.routeSend(sender, "ask__sender--settling", "steer me", true);
+		await settle();
+		ok(
+			"a refused steer goes back whole, without spending the budget",
+			settling.pendingDelivery.length === 1 &&
+				settling.pendingDelivery[0].mode === "steer" &&
+				(settling.steersInRun ?? 0) === 0 &&
+				readReports(mail.recordPath).length === reportsBefore,
+		);
+		ok(
+			"and the refused steer's start leaves it held and the gate released",
+			settling.state === "idle" &&
+				settling.pendingDelivery.length === 1 &&
+				settling.pendingDelivery[0].mode === "steer" &&
+				settling.preparing === false,
+		);
+
+		// A prompt the session has deferred is not admitted yet: a settle that
+		// arrives while it waits is not the member's run ending, and nothing may
+		// flush into the admission it is about to make.
+		let admit: ((disposition: string) => void) | undefined;
+		const deferredPrompts: string[] = [];
+		const deferredMember: any = {
+			name: "deferred",
+			agent: def("deferred"),
+			spec,
+			modelId: "p/deferred",
+			state: "idle",
+			pendingDelivery: [],
+			notices: [],
+			session: {
+				async prompt(text: string, options?: any) {
+					deferredPrompts.push(text);
+					admit = options?.preflightResult;
+				},
+			},
+		};
+		mail.members.set("deferred", deferredMember);
+		mail.openChannel({ name: "ask", from: "sender", to: "deferred" }, true);
+		mail.routeSend(sender, "ask__sender--deferred", "deferred input", false);
+		await settle();
+		mail.routeSend(sender, "ask__sender--deferred", "behind it", false);
+		await settle();
+		mail.onSessionEvent(deferredMember, { type: "agent_settled", aborted: false });
+		await settle();
+		ok(
+			"a settle while an admission is pending does not end the run or flush into it",
+			deferredPrompts.length === 1 && deferredMember.pendingDelivery.length === 1 && deferredMember.state !== "error",
+		);
+		admit?.("queued");
+		await settle();
+		mail.onSessionEvent(deferredMember, { type: "agent_start" });
+		mail.onSessionEvent(deferredMember, { type: "agent_settled", aborted: false });
+		await settle();
+		ok(
+			"once the admission lands, a settle flushes what waited behind it",
+			deferredPrompts.length === 2 && deferredMember.pendingDelivery.length === 0,
+		);
+
+		// Once a run of ours has started, a refusal surfacing on its promise is
+		// someone else's deferred prompt: the input must not be queued twice.
+		let rejectLate: ((err: Error) => void) | undefined;
+		const late: any = {
+			name: "late",
+			agent: def("late"),
+			spec,
+			modelId: "p/late",
+			state: "idle",
+			pendingDelivery: [],
+			notices: [],
+			session: {
+				async prompt(_text: string, options?: any) {
+					options?.preflightResult?.("started");
+					return new Promise<void>((_resolve, reject) => {
+						rejectLate = reject;
+					});
+				},
+			},
+		};
+		mail.members.set("late", late);
+		mail.openChannel({ name: "ask", from: "sender", to: "late" }, true);
+		const reportsLate = readReports(mail.recordPath).length;
+		mail.routeSend(sender, "ask__sender--late", "run once", false);
+		await settle();
+		mail.onSessionEvent(late, { type: "agent_start" });
+		rejectLate?.(new Error("Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."));
+		await settle();
+		ok(
+			"a refusal after our own run started is not re-queued as a duplicate",
+			late.pendingDelivery.length === 0 &&
+				late.state !== "error" &&
+				readReports(mail.recordPath).length === reportsLate + 1,
+		);
+		ok(
+			"a preflight\"started\" followed by a refusal closes its admission once",
+			(late.admits ?? 0) === 0 && (late.pendingStarts ?? 0) === 0,
+		);
+		const lateReport = readReports(mail.recordPath).at(-1);
+		ok(
+			"and the report carries the input, so it can be re-sent",
+			(lateReport?.summary ?? "").includes("run once"),
+		);
+
+		// The refused start's settle can land while the run that won is between
+		// its own turns — no streaming flag is true there, so the debt is the
+		// only thing that keeps it from ending the winner.
+		const winner: any = {
+			name: "winner",
+			agent: def("winner"),
+			spec,
+			modelId: "p/winner",
+			state: "working",
+			pendingDelivery: [{ text: "held behind", mode: "followUp" }],
+			notices: [],
+			pendingStarts: 1,
+			session: { async prompt() {} },
+		};
+		mail.members.set("winner", winner);
+		mail.onSessionEvent(winner, { type: "agent_settled", aborted: false });
+		await settle();
+		ok(
+			"a settle for an admitted start that never announced itself cannot end the run that won",
+			winner.state === "working" && winner.pendingDelivery.length === 1,
+		);
+		mail.onSessionEvent(winner, { type: "agent_settled", aborted: false });
+		await settle();
+		ok(
+			"and the run's real settle still ends it",
+			winner.state === "idle" && winner.pendingDelivery.length === 0,
+		);
+
+		// A steer queued into a live run leaves an admission open; that run's own
+		// settle is still its end, so the member does not stay "working".
+		const inRun: any = {
+			name: "in-run",
+			agent: def("in-run"),
+			spec,
+			modelId: "p/in-run",
+			state: "working",
+			pendingDelivery: [],
+			notices: [],
+			admits: 1,
+			session: { async prompt() {} },
+		};
+		mail.members.set("in-run", inRun);
+		mail.onSessionEvent(inRun, { type: "agent_settled", aborted: false });
+		await settle();
+		ok("a working member's own settle ends its run despite a pending admission", inRun.state === "idle");
+
+		// A throw between "started" and the run it promised emits no agent_start
+		// and no settle; the pending start must not stay booked or the member is
+		// gated forever.
+		const derailed: any = {
+			name: "derailed",
+			agent: def("derailed"),
+			spec,
+			modelId: "p/derailed",
+			state: "idle",
+			pendingDelivery: [],
+			notices: [],
+			session: {
+				async prompt(_text: string, options?: any) {
+					options?.preflightResult?.("started");
+					throw new Error("session manager: cannot write transcript");
+				},
+			},
+		};
+		mail.members.set("derailed", derailed);
+		mail.openChannel({ name: "ask", from: "sender", to: "derailed" }, true);
+		mail.routeSend(sender, "ask__sender--derailed", "into the void", false);
+		await settle();
+		ok(
+			"a start that throws after \"started\" does not stay booked",
+			(derailed.pendingStarts ?? 0) === 0 && derailed.preparing === false && derailed.state === "error",
+		);
+
+	}
 
 	// A steer held for a run being prepared is injected when it starts.
 	const heldPrompts: Array<{ text: string; options?: any }> = [];

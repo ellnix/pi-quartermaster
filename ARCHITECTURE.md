@@ -361,9 +361,10 @@ anthropic/claude-opus-4-8:
   **description** (why the channel exists), and carry a short protocol:
   ask before assuming, answer on the channel you were asked on, disagree
   there with evidence and converge before reporting, claim shared
-  resources. Every delivered message names the **reverse channel** to
-  reply on, so reciprocity never depends on the recipient remembering
-  its listing. The quartermaster's side is documented in the teamwork
+  resources. Every delivered message names **every open reverse
+  channel** to reply on — or none, for a one-way wiring or a message
+  from the Quartermaster — so reciprocity never depends on the recipient
+  remembering its listing. The quartermaster's side is documented in the teamwork
   skill: say what the channel is for in both tasks, wire both
   directions, and read the log instead of relaying. A crewman's `send`
   can also **steer**: with `steer: true` it joins the recipient's run the

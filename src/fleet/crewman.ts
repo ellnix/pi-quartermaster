@@ -173,9 +173,10 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 				"Send a message to a crewmate through one of your open mailboxes - the cheapest " +
 				"way to get what a crewmate knows, decided, or is about to do. Use it before " +
 				"assuming, to answer a question you were sent, to push back with evidence, and " +
-				"to claim a shared resource (a test run, a dev database, an API quota). Your " +
-				"standing instructions carry the protocol: one subject per message, cite the " +
-				"id you are answering, no restating your report, no pleasantries. By default a " +
+				"to claim a shared resource (a test run, a dev database, an API quota). If you have " +
+				"an outbound channel, your standing instructions carry the protocol: one " +
+				"subject per message, cite the id you are answering, no restating your report, " +
+				"no pleasantries. By default a " +
 				"message waits until the recipient is idle; set steer: true when it must reach " +
 				"them during their current task - it joins their run and is delivered at its " +
 				"next model call, ahead of anything queued. Steer for a correction or a " +

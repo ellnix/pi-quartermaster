@@ -108,9 +108,11 @@ The user's answers, not defaults, decide the team.
    **preamble as the traffic shape** — what a good message on this
    channel is, and what the answer should look like — not as a role
    greeting nobody needs. Members are told to ask before assuming, answer
-   where they were asked, and converge before reporting; a template that
-   names the concrete questions it carries gets used, a generic one does
-   not.
+   where they were asked, and converge before reporting, so a description
+   that names the concrete questions the channel carries gives them
+   something to act on; a generic one is a label. The description is also
+   what the Quartermaster sees when it lists mailboxes to wire, so write
+   it for both readers.
 5b. **If the repo needs provisioning, write `.pi/team/worktrees.jsonc`.** A
    fresh worktree has no `vendor/`, `node_modules/` or `.env`, so declare
    what a member needs once:

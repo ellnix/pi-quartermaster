@@ -364,8 +364,8 @@ anthropic/claude-opus-4-8:
   resources. Every delivered message names **every open reverse
   channel** to reply on — or none, for a one-way wiring or a message
   from the Quartermaster — so reciprocity never depends on the recipient
-  remembering its listing. The quartermaster's side is documented in the teamwork
-  skill: say what the channel is for in both tasks, wire both
+  remembering its listing. The quartermaster's side is documented in the
+  teamwork skill: say what the channel is for in both tasks, wire both
   directions, and read the log instead of relaying. A crewman's `send`
   can also **steer**: with `steer: true` it joins the recipient's run the
   same way the quartermaster's steer does (delivered at its next model

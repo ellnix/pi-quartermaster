@@ -80,9 +80,9 @@ member's standing instructions list its channels with the template's
 description as the reason each exists and the protocol for using them
 (ask before assuming, answer where you were asked, converge before
 reporting, claim shared resources); a delivered message names every open
-reverse channel to reply on, and none when there is no way back. Reports carry tracking numbers (`r1, r2,
-...`), messages too (`m1, m2, ...`), so all three parties steer by
-reference. All traffic is logged to the team record and readable on
+reverse channel to reply on, and none when there is no way back. Reports
+carry tracking numbers (`r1, r2, ...`), messages too (`m1, m2, ...`), so
+all three parties steer by reference. All traffic is logged to the team record and readable on
 demand. Mailbox traffic stays on demand; reports and permission asks also
 arrive as short wake digests (ids and one-line summaries), so a blocked
 member or a finished task is not missed while you are away. A run that stops on an

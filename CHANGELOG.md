@@ -66,6 +66,52 @@
   the member's peers.
 
 ### Fixed
+- A delivery could be refused as "Agent is already processing a prompt"
+  when it landed in the SDK's settle window: `isStreaming` is false there
+  and the fleet's own flags say idle while a deferred prompt is already
+  starting its run, so the engine dispatched a second prompt and filed the
+  refusal as a run error against a healthy member. The engine now treats
+  that refusal as ordering, not failure: the input goes back at the head
+  of the delivery queue — whole, with a steer's budget slot refunded —
+  and the next settle delivers it. Only a refusal that arrived before any
+  run of that dispatch started is put back: once a run of its own started,
+  the refusal is another prompt's failure surfacing through the finished
+  run, and re-queueing would deliver the already-run message twice. That
+  case is reported instead, and the report carries the input so it can be
+  re-sent — session events carry no input identity, so the engine reports
+  rather than guesses whose prompt was refused. A settle is ignored rather
+  than read as a run's end in two cases: a prompt is still being admitted
+  (the session deferred it in its own settle window, so it has no verdict
+  yet), or a start the session admitted has not announced itself with
+  `agent_start`. The second is the refused start: the agent refuses it
+  inside `_startRun`, whose `finally` emits the settle *before* the
+  rejection surfaces, and a real run always announces itself first — so
+  no flag or counter bookkeeping after the fact is needed. Each admission
+  closes exactly once (a refused start reports "started" and then
+  rejects), a pending start keeps the gate set, and the queue is flushed
+  on the tick after the settle rather than from inside the session's
+  settle, so the engine's own prompts are never deferred into a window
+  the session may drop. So a refused start cannot flip a live member
+  idle, re-flush its queue in a loop, or swallow a real run's settle and
+  failure.
+  Known assumptions, since the session events carry no start identity:
+  - A start reported "started" is followed by `agent_start` or by a
+    settle; a settle while one is pending is the refused start's (its
+    `finally` emits before the refusal rejects).
+  - A refused start's settle can arrive after the winning run's next
+    `agent_start` (both chains interleave at microtask distance; no
+    extension needed). That start is consumed instead, so for a moment
+    the refused start's settle is read as a run's end: the member idles
+    mid-run, its steer budget resets, and an errored winner can be
+    reported twice. Nothing is lost or delivered twice.
+  - A throw between "started" and the run releases the pending start on
+    rejection; one inside the try after a run started does not.
+  - Unowned refusals file the input text, so re-sending it after the
+    message actually arrived duplicates it — an operator error, not an
+    engine one.
+  - If a prompt is still being admitted after roughly fifty retries, the
+    queue is delivered with the admission open; the session then queues
+    or refuses it.
 - Steering no longer errors with the SDK's "Agent is already processing"
   refusal. A steer to a member whose run is in flight is queued into that
   run's steering queue and delivered at its next model call; a steer that

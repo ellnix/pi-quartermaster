@@ -35,8 +35,9 @@ const sessionFor = (name: string) => {
 			listeners.push(listener);
 			return () => {};
 		},
-		async prompt(t: string) {
+		async prompt(t: string, options?: any) {
 			prompts[name].push(t);
+			options?.preflightResult?.("started");
 			emit({ type: "agent_start" });
 			const message = { role: "assistant", content: [], stopReason: "stop" };
 			emit({ type: "message_end", message });

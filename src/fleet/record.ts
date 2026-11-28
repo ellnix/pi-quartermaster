@@ -93,6 +93,8 @@ export interface ChannelEntry {
 	body: string;
 	/** True when the message was delivered as a steer into the run in flight. */
 	steer?: boolean;
+	/** True when the sender asked for delivery after the recipient's run (`wait: true`). */
+	wait?: boolean;
 }
 
 /** Channel logs are named by config/paths.ts, beside the two watched files. */

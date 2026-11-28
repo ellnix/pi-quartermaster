@@ -17,9 +17,10 @@ export interface CrewHooks {
 	/**
 	 * Validate and route a mailbox send. A string refusal is returned to the
 	 * sender verbatim; a receipt confirms the send and its tracking number.
-	 * `steer` asks for the message to join the recipient's run in flight.
+	 * `wait` asks for the message to wait for the recipient to be idle; the
+	 * default is to join the recipient's run in flight.
 	 */
-	onSend: (mailbox: string, body: string, steer?: boolean) => string | SendReceipt;
+	onSend: (mailbox: string, body: string, wait?: boolean) => string | SendReceipt;
 	/**
 	 * Register a permission ask and await its resolution. Resolves to a
 	 * verdict; a rejected promise is a failed ask, not a denial.
@@ -283,11 +284,14 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 				"to claim a shared resource (a test run, a dev database, an API quota). If you have " +
 				"an outbound channel, your standing instructions carry the protocol: one " +
 				"subject per message, cite the id you are answering, no restating your report, " +
-				"no pleasantries. By default a " +
-				"message waits until the recipient is idle; set steer: true when it must reach " +
-				"them during their current task - it joins their run and is delivered at its " +
-				"next model call, ahead of anything queued. Steer for a correction or a " +
-				"question that blocks you, not for courtesy. The engine frames and logs the " +
+				"no pleasantries. A message joins the recipient's run by default: it is " +
+				"delivered at their next model call, ahead of anything queued, so a question " +
+				"and its answer do not each cost a whole run. A blocking question is what " +
+				"earns that interruption - a claim, a notice, or background you need no " +
+				"answer to now goes with wait: true, and is then delivered once the " +
+				"recipient's run settles (or immediately, starting them, if they are idle or " +
+				"unstarted). A run takes at most three interruptions in total, whoever sends " +
+				"them; after that a message waits, and the send result says so. The engine frames and logs the " +
 				"delivery, and the Quartermaster sees all traffic. A tracking number is echoed " +
 				"back to you and can be cited when the Quartermaster steers you. A reply, if " +
 				"there is one, arrives later as a message to you (there is nothing to poll), " +
@@ -298,20 +302,26 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 			parameters: Type.Object({
 				mailbox: Type.String({ description: "The mailbox name from your channels list." }),
 				body: Type.String({ description: "The message body." }),
-				steer: Type.Optional(
+				wait: Type.Optional(
 					Type.Boolean({
 						description:
-							"True: deliver during the recipient's current task, at its next model call (starts it if idle). " +
-							"False (default): wait until the recipient is idle.",
+							"True: deliver after the recipient's current run, when it is idle (starts it if it is idle or unstarted) - " +
+							"for background, notices and claims nothing depends on yet. " +
+							"False (default): join its run at the next model call.",
 					}),
 				),
 			}),
 			async execute(
 				_toolCallId: string,
-				params: { mailbox: string; body: string; steer?: boolean },
+				params: { mailbox: string; body: string; wait?: boolean },
 			) {
 				const { onSend } = hooks;
-				const result = onSend(params.mailbox, params.body, params.steer);
+				// `steer` was this tool's flag before the default flipped. It is gone
+				// from the schema, but a stale prompt can still pass it: honor it as
+				// the old meaning rather than silently reversing it, and say so back.
+				const legacy = (params as { steer?: boolean }).steer;
+				const wait = params.wait ?? (legacy === false ? true : undefined);
+				const result = onSend(params.mailbox, params.body, wait);
 				if (typeof result === "string") {
 					return {
 						content: [{ type: "text", text: result }],
@@ -334,7 +344,10 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 								`Sent via ${params.mailbox} as ${result.id}: ${when[result.delivery] ?? when.queued}; the Quartermaster sees it always. ${result.id} can be cited to reference this message. ` +
 								(result.replyChannel
 									? `They can answer on ${result.replyChannel}; the answer arrives later as a message to you. You cannot poll for it: carry on with other work, or report what you are waiting on.`
-									: "They have no mailbox back to you, so do not wait for a reply here; if you need an answer, say so in your report."),
+									: "They have no mailbox back to you, so do not wait for a reply here; if you need an answer, say so in your report.") +
+								(legacy !== undefined
+									? " Note: `steer` is no longer a parameter - a send joins the run by default, and `wait: true` queues it."
+									: ""),
 						},
 					],
 					details: { mailbox: params.mailbox, id: result.id },

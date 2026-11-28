@@ -77,19 +77,22 @@ Members get `report`, `send`, and `request_permission` — their only
 channels — plus `task_add`, `task_status`, `task_remove` and
 `task_list` for their own task list: wholly self-managed, visible only
 to you, and never a wake. Keep an eye on it: a stale list is a signal
-that a member may be stalled, never proof. A send normally waits until the recipient is idle; `send
-{ steer: true }` joins its run in flight, delivered at the next model
-call, which is how crewmates ask a blocking question mid-task. A
-member's standing instructions list its channels with the template's
-description as the reason each exists and the protocol for using them
-(ask before assuming, answer where you were asked, converge before
-reporting, claim shared resources); a delivered message names every open
-reverse channel to reply on, and none when there is no way back. Reports
-carry tracking numbers (`r1, r2, ...`), messages too (`m1, m2, ...`), so
-all three parties steer by reference. All traffic is logged to the team record and readable on
-demand. Mailbox traffic stays on demand; reports and permission asks also
-arrive as short wake digests (ids and one-line summaries), so a blocked
-member or a finished task is not missed while you are away. A run that stops on an
+that a member may be stalled, never proof. A send joins the recipient's
+run by default, delivered at its next model call, so a question and its
+answer do not each cost a whole run; `send { wait: true }` holds the
+message until the recipient is idle. The quartermaster's
+`message_member` waits by default and steers only when it says
+`steer: true`. A member's standing instructions list its channels with
+the template's description as the reason each exists and the protocol for
+using them (ask before assuming, answer where you were asked, converge
+before reporting, claim shared resources); a delivered message names
+every open reverse channel to reply on, and none when there is no way
+back. Reports carry tracking numbers (`r1, r2, ...`), messages too
+(`m1, m2, ...`), so all three parties steer by reference. All traffic is
+logged to the team record and readable on demand. Mailbox traffic stays
+on demand; reports and permission asks also arrive as short wake digests
+(ids and one-line summaries), so a blocked member or a finished task is
+not missed while you are away. A run that stops on an
 unrecoverable error changes the member's status to `error` and files an
 engine report with the message, which wakes you through its own switch
 (`wake.errors`, separate from `wake.reports`). The `wake` section of

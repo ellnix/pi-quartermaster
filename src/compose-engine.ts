@@ -15,6 +15,7 @@ export function composeEngine(parts: Partial<QuartermasterEngine>): Quartermaste
 	return {
 		convene: parts.convene ?? ((input) => fallback.convene(input)),
 		status: parts.status ?? (() => fallback.status()),
+		memberTasks: parts.memberTasks ?? ((input) => fallback.memberTasks(input)),
 		readChannel: parts.readChannel ?? ((input) => fallback.readChannel(input)),
 		rate: parts.rate ?? ((input) => fallback.rate(input)),
 		message: parts.message ?? ((input) => fallback.message(input)),

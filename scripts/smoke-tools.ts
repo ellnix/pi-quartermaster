@@ -25,6 +25,7 @@ const added = tools.get("add_member")?.parameters?.properties;
 const advertised = [
 	"convene_team",
 	"team_list",
+	"get_member_tasks",
 	"read_channel",
 	"rate_member",
 	"set_cost",
@@ -42,6 +43,19 @@ const advertised = [
 
 const checks: Array<[string, boolean]> = [
 	["every advertised tool is registered", advertised.every((name) => tools.has(name))],
+	["get_member_tasks takes an optional member", tools.get("get_member_tasks")?.parameters?.properties?.member?.type === "string"],
+	[
+		"get_member_tasks says it is the last-seen signal, never urgent",
+		/last seen/.test(tools.get("get_member_tasks")?.description ?? "") && /never urgent/.test(tools.get("get_member_tasks")?.description ?? ""),
+	],
+	[
+		"team_list mentions the task summary",
+		/task summary/.test(tools.get("team_list")?.description ?? ""),
+	],
+	[
+		"task tools stay off the quartermaster surface",
+		!["task_add", "task_status", "task_remove", "task_list"].some((name) => tools.has(name)),
+	],
 	["a convene member can name an explicit model", member?.model?.type === "string"],
 	["add_member can name an explicit model", added?.model?.type === "string"],
 	["the field says it skips the draw", /skips the spec draw/.test(member?.model?.description ?? "")],

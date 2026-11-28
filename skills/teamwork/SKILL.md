@@ -237,6 +237,7 @@ same arguments to `add_member`, then `open_mailbox` to wire it in.
 | Research the codebase in your own context | Context flood and shallower coverage than a dedicated dig |
 | Convene a pair with no mailboxes | Findings never reach whoever must fix them |
 | Convene a pair and have it talk only through reports | You relay, and get two one-sided reports instead of one that survived the discussion |
+| Kill a member because its task list looks stale | A list is a signal, not proof: check reports and current state first; a stale list alone is not a termination reason |
 | Write channels into the convene but leave them out of both tasks | "You are expected to use them" is not a task; say what to discuss and when |
 | Skip the ratings | Evidence is lost and the next draw is uninformed (see Ratings) |
 | Dissolve and reconvene to add one specialist | Every draw is lost; use `add_member` |
@@ -285,6 +286,21 @@ user's tree.
   their next message.
 - **"Unread" reports** counts only those you have not read with
   `read_channel "reports"`; reading marks them read.
+- **Task lists are your progress picture, not your alarm.** Each member
+  keeps its own list (todo / in progress / done) and maintains it without
+  being asked: it is wholly the member's, only you can see it, and it
+  never wakes you. `team_list` shows a one-line summary per member (counts
+  and how long ago the member last touched its list); `get_member_tasks`
+  returns the full detail for one member or the whole team, removed
+  members included and marked. Read it when a report leaves you unsure
+  what a member is doing, when you are deciding whether to intervene,
+  and before you remove a member: it is how work is progressing between
+  reports, and the newest task event is your "last seen" for that member.
+  Never treat it as urgent, and never treat a stale list as a verdict: a
+  member can be mid-run, reading, or thinking without touching its list,
+  so a stale or empty list is a signal to check the reports and the
+  member's state before concluding it is stalled. Do not terminate a
+  session on a stale list alone.
 - **Clarifications flow through mailboxes; reports flow to you.** A crew
   that discussed on the channel and reports the refined outcome is doing
   it right; one that reports without ever using its channel is not, and

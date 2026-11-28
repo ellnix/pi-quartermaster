@@ -586,6 +586,29 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	ok("without steer the send waits for idle", sent[1].steer === undefined && queuedSend.content[0].text.includes("when idle"));
 }
 
+// A crewman manages its own task list (issue #52): the tools exist, write
+// only to the member's own record, and never file a report or a wake.
+{
+	const { crewmanTools } = await import("../src/fleet/crewman.ts");
+	const { readReports, readTaskEvents } = await import("../src/fleet/record.ts");
+	const taskRecord = fs.mkdtempSync(`${os.tmpdir()}/qm-member-tasks-`);
+	const tools = crewmanTools("builder", taskRecord, {
+		onSend: () => "unused",
+		onAsk: async () => ({ approve: true, note: "ok" }),
+		isActive: () => true,
+		workspace: () => undefined,
+	});
+	const named = ["task_add", "task_status", "task_remove", "task_list"];
+	ok("a crewman gets the four task tools", named.every((name) => tools.some((t) => t.name === name)));
+	const call = async (name: string, params: any) => await (tools.find((t) => t.name === name) as any).execute("id", params);
+	await call("task_add", { title: "Review builder's 4th iteration" });
+	await call("task_status", { task: "t1", status: "done" });
+	await call("task_remove", { task: "t1" });
+	ok("task events land in tasks.jsonl only", readTaskEvents(taskRecord).length === 3);
+	ok("a task event files no report, so nothing can wake the Quartermaster", readReports(taskRecord).length === 0);
+	fs.rmSync(taskRecord, { recursive: true, force: true });
+}
+
 // A mailbox steer joins the recipient's run; a mailbox follow-up waits.
 {
 	const settle = () => new Promise((r) => setTimeout(r, 10));
@@ -1208,6 +1231,23 @@ ok("dissolve does not double-dispose a removed member", !log.includes("dispose b
 		standing.includes("Ask before you assume") &&
 			standing.includes("Answer where you were asked") &&
 			standing.includes("Claim shared resources"),
+	);
+	ok(
+		"the standing instructions carry the task-list block",
+		standing.includes("YOUR TASK LIST") &&
+			standing.includes("wholly yours") &&
+			standing.includes("never pings it") &&
+			standing.includes("Only the Quartermaster can see it, not other crewmates"),
+	);
+	ok(
+		"and say a stale list reads as a stalled member",
+		standing.includes("an empty or stale list reads as a stalled member") && standing.includes("terminate the session"),
+	);
+	ok(
+		"and that even one task is a list, kept current and finished",
+		standing.includes("Even one task is a list") &&
+			standing.includes("Mark a task done the moment it is") &&
+			standing.includes("A task is a few words, not a report"),
 	);
 	// The receiving end: its listing says why the channel exists too.
 	spawnFleet.message("reviewer", "start", false);

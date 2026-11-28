@@ -27,6 +27,7 @@ import {
 	type WakeDetails,
 	type WakeNotice,
 } from "./fleet/wake.ts";
+import { formatTaskAge, type TaskStatus } from "./fleet/record.ts";
 import {
 	type Ack,
 	type ConveneInput,
@@ -42,6 +43,8 @@ import {
 	type AddMemberInput,
 	type WorktreesInput,
 	type CloseMailboxInput,
+	type GetMemberTasksInput,
+	type MemberTasksResult,
 	type OpenMailboxInput,
 	type RemoveMemberInput,
 	type RateInput,
@@ -60,7 +63,8 @@ function ackText(ack: Ack): { content: { type: "text"; text: string }[]; details
 	return text(body);
 }
 
-function teamText(status: TeamStatus): { content: { type: "text"; text: string }[]; details: unknown } {
+/** The team_list rendering. Exported so the smoke scripts can assert on it. */
+export function teamText(status: TeamStatus): { content: { type: "text"; text: string }[]; details: unknown } {
 	const lines: string[] = [];
 	if (!status.convened) {
 		lines.push("No team is convened.");
@@ -89,6 +93,17 @@ function teamText(status: TeamStatus): { content: { type: "text"; text: string }
 			if (m.workspace) {
 				lines.push(`    ${m.workspace.mode === "attach" ? `attached to ${m.workspace.attachedTo}'s worktree` : `worktree on ${m.workspace.branch}`} at ${m.workspace.path}`);
 			}
+			// The task list's summary: the cheapest progress reading between
+			// reports. Nothing at all means the member has not used its list.
+			if (m.tasks && m.tasks.total > 0) {
+				const counts = [
+					m.tasks.todo ? `${m.tasks.todo} todo` : "",
+					m.tasks.in_progress ? `${m.tasks.in_progress} in progress` : "",
+					m.tasks.done ? `${m.tasks.done} done` : "",
+				].filter(Boolean);
+				const last = m.tasks.lastAt !== undefined ? ` · last task ${formatTaskAge(m.tasks.lastAt)}` : "";
+				lines.push(`    tasks: ${counts.join(", ")}${last}`);
+			}
 		}
 		if (status.openMailboxes.length) {
 			lines.push(`Open mailboxes: ${status.openMailboxes.join(", ")}`);
@@ -111,6 +126,45 @@ function modelLabel(m: MemberStatus): string {
 	if (m.modelSource === "override") return `on ${m.model} (explicit)`;
 	if (m.modelSource === "pin") return `on ${m.model} (pinned)`;
 	return `on ${m.model}`;
+}
+
+const statusLabel = (status: TaskStatus): string => (status === "in_progress" ? "in progress" : status);
+
+/**
+ * The get_member_tasks rendering: every member of the current team, or the
+ * one asked for. Ages, not raw timestamps: the question is how long a task
+ * is taking, and how long ago the member last touched its list. Exported
+ * so the smoke scripts can assert on it.
+ */
+export function tasksText(result: MemberTasksResult): { content: { type: "text"; text: string }[]; details: unknown } {
+	if (!result.ok) {
+		const lines = [result.message ?? "The task lists could not be read."];
+		for (const w of result.warnings ?? []) lines.push(`warning: ${w}`);
+		return text(lines.join("\n"));
+	}
+	if (result.members.length === 0) return text("No members in the team.");
+	const now = Date.now();
+	const lines: string[] = [];
+	for (const m of result.members) {
+		// No task events is its own answer, not an age: a member that has never
+		// touched its list has no last-seen. A removed member's last-seen is its
+		// removal, so show that too rather than reading the stale list as work.
+		const parts = [`- ${m.name} [${m.removed ? "removed" : m.state}]`];
+		if (m.removed && m.removedAt !== undefined) parts.push(`removed ${formatTaskAge(m.removedAt, now)}`);
+		parts.push(m.lastAt !== undefined ? `last task ${formatTaskAge(m.lastAt, now)}` : "no task events");
+		lines.push(parts.join(" · "));
+		if (m.tasks.length === 0) {
+			lines.push("    no tasks on the list");
+			continue;
+		}
+		for (const t of m.tasks) {
+			lines.push(
+				`    ${t.id} [${statusLabel(t.status)}] ${t.title} (created ${formatTaskAge(t.createdAt, now)}, updated ${formatTaskAge(t.updatedAt, now)})`,
+			);
+		}
+	}
+	for (const w of result.warnings ?? []) lines.push(`warning: ${w}`);
+	return text(lines.join("\n"));
 }
 
 function asksText(asks: PendingAsk[]): { content: { type: "text"; text: string }[]; details: unknown } {
@@ -288,9 +342,32 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		label: "Team list",
 		description:
 			"List the convened team: members, live status, the model each was drawn on, their " +
-			"descriptions and recommended use, pending permission asks, and unread reports.",
+			"descriptions and recommended use, pending permission asks, and unread reports. " +
+			"Each member line carries a one-line task summary when the member keeps a task list.",
 		parameters: Type.Object({}),
 		execute: async (_id, _params, _sig, _up, ctx) => teamText(await getEngine(ctx).status()),
+	});
+
+	pi.registerTool({
+		name: "get_member_tasks",
+		label: "Get member tasks",
+		description:
+			"Read the current task lists of the convened team, with every task's status and its " +
+			"created and updated timestamps: one member when you name it, otherwise every member, " +
+			"removed ones included and marked. A member's task list is wholly its own - it adds, " +
+			"moves and removes tasks itself, and you never edit it. This is your \"last seen\" signal " +
+			"for a member: the newest task event is the cheapest evidence of what it is doing " +
+			"between reports. Task events never wake you and this is never urgent - read it when " +
+			"you want a progress picture, not as an alert; a stale list is a signal, not proof, so " +
+			"check reports before concluding a member is stalled.",
+		parameters: Type.Object({
+			member: Type.Optional(
+				Type.String({
+					description: "Member name (from team_list). Omit for every member of the team, removed ones included and marked.",
+				}),
+			),
+		}),
+		execute: async (_id, params: GetMemberTasksInput, _sig, _up, ctx) => tasksText(await getEngine(ctx).memberTasks(params)),
 	});
 
 	pi.registerTool({

@@ -13,6 +13,8 @@ import type {
 	CloseMailboxInput,
 	OpenMailboxInput,
 	ConveneInput,
+	GetMemberTasksInput,
+	MemberTasksResult,
 	RemoveMemberInput,
 	MessageInput,
 	PendingAsk,
@@ -83,6 +85,24 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 					...(config.emptyState ? [config.emptyState] : configWarnings(state)),
 				],
 			};
+		},
+
+		// The task lists are the members' own record, read on demand. It needs a
+		// convened team for the roster (and a record to replay), like the other
+		// observation operations; after a dissolve the record is no longer this
+		// session's to read.
+		memberTasks: async (input: GetMemberTasksInput): Promise<MemberTasksResult> => {
+			const fleet = state.fleet;
+			if (!fleet?.convened) {
+				return {
+					ok: false,
+					members: [],
+					message: input.member
+						? `no convened team (or it was dissolved) — there is no task list for ${input.member} to read`
+						: "no convened team (or it was dissolved) — the members' task lists are read from the live team's record",
+				};
+			}
+			return fleet.memberTasks(input);
 		},
 
 		convene: async (input: ConveneInput): Promise<TeamStatus> => {

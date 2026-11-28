@@ -50,7 +50,8 @@ surface:
 | Tool | Purpose |
 |---|---|
 | `convene_team` | spawn members with drawn models (or one pinned per member); declare the channel wiring |
-| `team_list` | with no team: the agents and mailbox templates you can convene; with one: members, states, workspaces, open channels, pending asks, unread reports |
+| `team_list` | with no team: the agents and mailbox templates you can convene; with one: members, states, workspaces, open channels, pending asks, unread reports, and each member's task summary |
+| `get_member_tasks` | the members' own task lists in full: titles, statuses, created/updated times. The quartermaster's "last seen" signal; never urgent, never a wake |
 | `add_member` / `remove_member` | change a live team without re-drawing everyone; removed members stay in the record and stay ratable |
 | `open_mailbox` / `close_mailbox` | wire or shut a channel mid-flight; a closed channel keeps its log |
 | `worktrees` | list or prune the git worktrees members work in |
@@ -73,7 +74,10 @@ falling back to a draw, `team_list` marks it `(explicit)`, and the
 record keeps how every model was resolved.
 
 Members get `report`, `send`, and `request_permission` — their only
-channels. A send normally waits until the recipient is idle; `send
+channels — plus `task_add`, `task_status`, `task_remove` and
+`task_list` for their own task list: wholly self-managed, visible only
+to you, and never a wake. Keep an eye on it: a stale list is a signal
+that a member may be stalled, never proof. A send normally waits until the recipient is idle; `send
 { steer: true }` joins its run in flight, delivered at the next model
 call, which is how crewmates ask a blocking question mid-task. A
 member's standing instructions list its channels with the template's
@@ -99,6 +103,7 @@ pi -e .                        # load the package locally: extension + skills
 npx tsx scripts/smoke-config.ts [cwd]     # config discovery check
 npx tsx scripts/smoke-tools.ts            # tool surface check (explicit model field)
 npx tsx scripts/smoke-members.ts          # dynamic membership + model choice check
+npx tsx scripts/smoke-tasks.ts            # crewman task lists + get_member_tasks check
 npx tsx scripts/smoke-matcher.ts          # draw distribution check
 npx tsx scripts/smoke-wake.ts             # wake digest + debounce check
 npx tsx scripts/smoke-steering.ts          # real-session steering delivery check (faux provider)

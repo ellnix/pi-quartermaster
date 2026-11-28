@@ -9,6 +9,7 @@
 
 import type { WakePolicy } from "./config/authority.ts";
 import type { WorktreeMode } from "./config/agents.ts";
+import type { TaskStatus, TaskSummary } from "./fleet/record.ts";
 
 /**
  * A spec built on the fly by the quartermaster. The persistent form —
@@ -187,6 +188,13 @@ export interface MemberStatus {
 	workspace?: { mode: "per-member" | "attach"; path: string; branch?: string; attachedTo?: string };
 	/** Set on members added mid-flight (add_member). */
 	addedAt?: number;
+	/**
+	 * The member's task list in summary, for active members: how the
+	 * quartermaster sees progress between reports. Removed members' lists
+	 * stay in the record but out of team_list; get_member_tasks still shows
+	 * them.
+	 */
+	tasks?: TaskSummary;
 	/** Set once removed; the member stays on the roster as history. */
 	removedAt?: number;
 	removedReason?: string;
@@ -219,6 +227,43 @@ export interface TeamStatus {
 	pendingAsks: number;
 	unreadReports: number;
 	warnings: string[];
+}
+
+/** One member's task list, as the get_member_tasks surface asks for it. */
+export interface GetMemberTasksInput {
+	/** A member name; omit for every member of the current team, removed ones included and marked. */
+	member?: string;
+}
+
+/** One task in full detail: what get_member_tasks renders, ages and all. */
+export interface MemberTaskDetail {
+	id: string;
+	title: string;
+	status: TaskStatus;
+	createdAt: number;
+	updatedAt: number;
+}
+
+/** One member's current task list, for the quartermaster's own reading. */
+export interface MemberTaskEntry {
+	name: string;
+	state: MemberStatus["state"];
+	/** True when the member is out of the team: its list stays in the record. */
+	removed?: boolean;
+	/** When it was removed: a removed member's last-seen is its removal, not its last task. */
+	removedAt?: number;
+	/** The member's latest task event: the quartermaster's "last seen" signal. */
+	lastAt?: number;
+	tasks: MemberTaskDetail[];
+}
+
+export interface MemberTasksResult {
+	/** False only when the request cannot be answered (no team, unknown member). */
+	ok: boolean;
+	teamId?: string;
+	members: MemberTaskEntry[];
+	message?: string;
+	warnings?: string[];
 }
 
 export interface ChannelMessage {
@@ -317,6 +362,12 @@ export interface WakeSource {
 export interface QuartermasterEngine {
 	convene(input: ConveneInput): Promise<TeamStatus>;
 	status(): Promise<TeamStatus>;
+	/**
+	 * The members' own task lists: one member, or every member of the current
+	 * team including the removed ones (marked). Read-only: only the member
+	 * edits its list, and no task event ever wakes the quartermaster.
+	 */
+	memberTasks(input: GetMemberTasksInput): Promise<MemberTasksResult>;
 	readChannel(input: ReadChannelInput): Promise<ReadChannelResult>;
 	rate(input: RateInput): Promise<Ack>;
 	message(input: MessageInput): Promise<Ack>;
@@ -351,6 +402,16 @@ export class NotConfiguredEngine implements QuartermasterEngine {
 
 	async status(): Promise<TeamStatus> {
 		return this.team("no team is convened; agent definitions load from the agent dir (team/agents/) or the project .pi/agents/");
+	}
+
+	async memberTasks(input: GetMemberTasksInput): Promise<MemberTasksResult> {
+		return {
+			ok: false,
+			members: [],
+			message: input.member
+				? `no convened team — there is no task list for ${input.member} until members keep one`
+				: "no convened team — crewmen keep task lists once a team convenes",
+		};
 	}
 
 	async readChannel(input: ReadChannelInput): Promise<ReadChannelResult> {

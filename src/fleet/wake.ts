@@ -13,6 +13,9 @@
  *   nothing else. `channels/*.jsonl` is deliberately not watched: mailbox
  *   traffic between members is their business, and waking on it would burn
  *   the quartermaster's context on inter-agent prose it can read on demand.
+ *   `tasks.jsonl` is not watched either: a task event is a progress signal
+ *   the quartermaster reads on demand (get_member_tasks), never news that
+ *   starts a turn — a member keeping its list current must cost it nothing.
  *   An engine-filed report with status "error" (a run that stopped) is a
  *   kind of its own: it wakes under `wake.errors`, independent of ordinary
  *   report wakes, because it usually needs a decision.

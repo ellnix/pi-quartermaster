@@ -9,7 +9,11 @@
  *
  *   npx tsx scripts/smoke-steering.ts
  *
- * It fails non-zero on any mismatch.
+ * It fails non-zero on any mismatch. This is a manual check (not part of
+ * `npm run check`), pinned to the installed SDK: it reaches for
+ * `createFauxCore`/`createProvider` from pi-ai and `ModelRuntime` from
+ * pi-coding-agent, and casts the provider's api shape, so an SDK that
+ * changes those signatures breaks it at runtime rather than at compile time.
  */
 
 import { createProvider, createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -130,7 +134,9 @@ const textOf = (row: Row[]): string[] => row.map((m) => m.text);
 	requests.length = 0;
 	const session = await makeSession();
 	let steered = false;
+	let starts = 0;
 	session.subscribe((event) => {
+		if (event.type === "agent_start") starts += 1;
 		if (event.type !== "message_end" || event.message.role !== "assistant" || steered) return;
 		steered = true;
 		void session.prompt("STEER-AFTER-TURN", { streamingBehavior: "steer" });
@@ -138,7 +144,11 @@ const textOf = (row: Row[]): string[] => row.map((m) => m.text);
 	core.setResponses([fauxAssistantMessage("plain answer"), fauxAssistantMessage("answered the steer")]);
 	await session.prompt("first task");
 	const second = textOf(requests[1] ?? []);
-	ok("a steer queued at the end of a tool-less turn starts the next one", second.includes("STEER-AFTER-TURN"), `requests: ${requests.length}`);
+	ok(
+		"a steer queued at the end of a tool-less turn continues the same run",
+		second.includes("STEER-AFTER-TURN") && starts === 1,
+		`requests: ${requests.length}, agent_start events: ${starts}`,
+	);
 	session.dispose();
 }
 

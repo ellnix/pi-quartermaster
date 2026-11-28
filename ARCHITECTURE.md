@@ -407,10 +407,11 @@ anthropic/claude-opus-4-8:
   prompt; the child's loop runs; its reply routes into the target
   mailbox. Busy child → a follow-up waits in the engine queue and is
   drained on idle; a steer goes into the session's own steering queue and
-  is delivered at the run's next model call — the first, when the fleet
-  holds it while the run is prepared, which `scripts/smoke-steering.ts`
-  verifies against a real session on the faux provider. The loop drains
-  queued steers one per model call, in order. An idle child's steer starts
+  is delivered at the run's next model call. A steer the fleet holds while
+  the run is prepared is injected at `agent_start`, so it is in the run's
+  first model request — verified against a real session on the faux
+  provider in `scripts/smoke-steering.ts`. The loop drains queued steers
+  one per model call, in order. An idle child's steer starts
   a run, so steering never races a plain prompt into the SDK's "already
   processing" refusal; a delivery refused in the settle window is queued
   rather than mistaken for a run error.

@@ -11,7 +11,7 @@
  */
 
 import * as fs from "node:fs";
-import { asksFile, channelFile, compositionFile, reportsFile } from "../config/paths.ts";
+import { asksFile, channelFile, compositionFile, reportsFile, tasksFile } from "../config/paths.ts";
 import type { ReportEntry } from "./crewman.ts";
 import type { ModelSource } from "../engine.ts";
 
@@ -21,7 +21,29 @@ export function ensureRecord(recordPath: string): void {
 
 export function appendJsonl(file: string, entry: Record<string, unknown>): void {
 	fs.mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
-	fs.appendFileSync(file, JSON.stringify(entry) + "\n");
+	// A crash mid-append can leave a torn line with no trailing newline. A
+	// plain append would glue the next entry onto that fragment, and the new
+	// (valid) line would then be lost with it — the torn line is skipped by
+	// readJsonl, but the glued one parses as neither. Start a fresh line
+	// instead; an empty or missing file has nothing to glue onto.
+	fs.appendFileSync(file, (endsInNewline(file) ? "" : "\n") + JSON.stringify(entry) + "\n");
+}
+
+/** True when a file is empty, missing, or ends in a newline: safe to append directly. */
+function endsInNewline(file: string): boolean {
+	let fd: number | undefined;
+	try {
+		const { size } = fs.statSync(file);
+		if (size === 0) return true;
+		fd = fs.openSync(file, "r");
+		const last = Buffer.alloc(1);
+		fs.readSync(fd, last, 0, 1, size - 1);
+		return last[0] === 0x0a;
+	} catch {
+		return true;
+	} finally {
+		if (fd !== undefined) fs.closeSync(fd);
+	}
 }
 
 export function readJsonl<T>(file: string, tail?: number): T[] {
@@ -85,6 +107,152 @@ export function appendChannel(recordPath: string, mailbox: string, entry: Omit<C
 
 export function readChannelLog(recordPath: string, mailbox: string, tail?: number): ChannelEntry[] {
 	return readJsonl<ChannelEntry>(channelFile(recordPath, mailbox), tail);
+}
+
+/**
+ * A crewman's task list: wholly the member's own, one append-only log for
+ * the whole team (`tasks.jsonl`), derived by replay. The quartermaster is
+ * the only reader besides the member itself, and an event never wakes it:
+ * the record is a progress signal, not news.
+ */
+export type TaskStatus = "todo" | "in_progress" | "done";
+
+/** A task's current state, as replayed from the log. */
+export interface Task {
+	/** The member's own sequence: t1, t2, ... Never reused after a removal. */
+	id: string;
+	title: string;
+	status: TaskStatus;
+	createdAt: number;
+	updatedAt: number;
+}
+
+/**
+ * One line of the task log. `title` is always present so a line is
+ * self-contained; `status` is present on `add` and on `status`, and absent
+ * on `remove`.
+ */
+export interface TaskEvent {
+	ts: number;
+	member: string;
+	/** The task id, t1, t2, ... */
+	task: string;
+	action: "add" | "status" | "remove";
+	title: string;
+	status?: TaskStatus;
+}
+
+/** What team_list shows per member: the quartermaster's cheap progress picture. */
+export interface TaskSummary {
+	todo: number;
+	in_progress: number;
+	done: number;
+	total: number;
+	/** The member's most recent task event; absent when it never used the list. */
+	lastAt?: number;
+}
+
+/** One member's replayed list, plus what the tools need to extend it. */
+export interface MemberTaskList {
+	member: string;
+	tasks: Task[];
+	/** The next id to mint: the highest numeric suffix ever added + 1, so a removed id is never reused. */
+	nextId: number;
+	/** The ts of the member's latest event, any action. */
+	lastAt?: number;
+	summary: TaskSummary;
+}
+
+export function appendTask(recordPath: string, entry: TaskEvent): void {
+	// The record belongs to the session that convened the team, and these
+	// appends are synchronous there, so replay-then-append mints an id without
+	// racing another writer — the same single-process assumption as the report
+	// and channel logs. Nothing here coordinates two processes on one record.
+	appendJsonl(tasksFile(recordPath), entry as unknown as Record<string, unknown>);
+}
+
+/** Every task event in the log, in file order; filtered to one member when named. */
+export function readTaskEvents(recordPath: string, member?: string): TaskEvent[] {
+	const events = readJsonl<TaskEvent>(tasksFile(recordPath));
+	return member === undefined ? events : events.filter((e) => e.member === member);
+}
+
+function taskNumber(id: string): number {
+	const n = Number.parseInt(id.slice(1), 10);
+	return Number.isFinite(n) && /^t\d+$/.test(id) ? n : 0;
+}
+
+function summarize(tasks: Task[], lastAt?: number): TaskSummary {
+	const summary: TaskSummary = { todo: 0, in_progress: 0, done: 0, total: tasks.length, lastAt };
+	for (const task of tasks) summary[task.status] += 1;
+	return summary;
+}
+
+/**
+ * Current task lists, one per member that ever used the log, derived by
+ * replaying the append-only file in order: `add` creates, `status` updates
+ * (an id that was never added stays absent), `remove` deletes. A removal is
+ * the end of the *task*, not of the member's sequence: the next add still
+ * moves forward, so a stale event can never resurrect an old id.
+ */
+export function memberTasks(recordPath: string): Map<string, MemberTaskList> {
+	const lists = new Map<string, MemberTaskList>();
+	const byMember = new Map<string, Map<string, Task>>();
+	const lastAt = new Map<string, number>();
+	const highest = new Map<string, number>();
+	for (const event of readTaskEvents(recordPath)) {
+		let tasks = byMember.get(event.member);
+		if (!tasks) {
+			tasks = new Map();
+			byMember.set(event.member, tasks);
+		}
+		if (event.action === "add") {
+			highest.set(event.member, Math.max(highest.get(event.member) ?? 0, taskNumber(event.task)));
+			tasks.set(event.task, {
+				id: event.task,
+				title: event.title,
+				status: event.status ?? "todo",
+				createdAt: event.ts,
+				updatedAt: event.ts,
+			});
+		} else if (event.action === "status") {
+			const task = tasks.get(event.task);
+			// An id that was never added is not created by a later status.
+			if (task && event.status !== undefined) {
+				task.status = event.status;
+				task.updatedAt = event.ts;
+			}
+		} else if (event.action === "remove") {
+			tasks.delete(event.task);
+		}
+		lastAt.set(event.member, Math.max(lastAt.get(event.member) ?? 0, event.ts));
+	}
+	for (const [member, tasks] of byMember) {
+		const list = [...tasks.values()].sort((a, b) => a.createdAt - b.createdAt || taskNumber(a.id) - taskNumber(b.id));
+		const memberLastAt = lastAt.get(member);
+		lists.set(member, {
+			member,
+			tasks: list,
+			nextId: (highest.get(member) ?? 0) + 1,
+			lastAt: memberLastAt,
+			summary: summarize(list, memberLastAt),
+		});
+	}
+	return lists;
+}
+
+/**
+ * A task age, shared by every surface that shows one (a member's own list,
+ * team_list's summary, get_member_tasks): ages, never raw timestamps.
+ */
+export function formatTaskAge(ts: number, now = Date.now()): string {
+	const seconds = Math.max(0, Math.round((now - ts) / 1000));
+	if (seconds < 45) return "just now";
+	const minutes = Math.round(seconds / 60);
+	if (minutes < 90) return `${minutes}m ago`;
+	const hours = Math.round(minutes / 60);
+	if (hours < 36) return `${hours}h ago`;
+	return `${Math.round(hours / 24)}d ago`;
 }
 
 /**

@@ -382,6 +382,8 @@ anthropic/claude-opus-4-8:
 - The extension watches **only** the active team record's `reports.jsonl`
   and `asks.jsonl`. `channels/*.jsonl` is never watched and never wakes
   anything: inter-agent prose is the members' business, read on demand.
+  `tasks.jsonl` is not watched either: a task event is a progress signal
+  the quartermaster reads on demand, never news that starts a turn.
 - A wake is a **digest**, never a payload: a report contributes its id,
   member, status and one summary line; an ask contributes its id, member
   and the requested action, plus pointers to `pending_asks` /
@@ -430,6 +432,46 @@ anthropic/claude-opus-4-8:
 - Children die with the parent process. Logs persist in the session
   record; reconvening is a fresh draw with the record as the blackboard.
 
+**Task lists** — implemented in `src/fleet/record.ts` and the crewman tools:
+
+- Each member keeps its own list (`task_add`, `task_status`,
+  `task_remove`, `task_list`), wholly managed by the member: the
+  quartermaster never edits it, other crewmen never see it, and no task
+  event ever wakes the quartermaster. It exists so the quartermaster can
+  see progress between reports without asking.
+- One append-only log for the whole team, `<record>/tasks.jsonl`. Every
+  event carries `{ ts, member, task, action, title, status? }`; `title`
+  is always present so a line is self-contained. `task` ids are minted
+  per member (`t1`, `t2`, ...) from the highest numeric suffix the member
+  ever added, so a removed id is never reused and a stale replay can
+  never resurrect it.
+- Current state is *derived*, never stored: `memberTasks(recordPath)`
+  replays the file in order — `add` creates, `status` updates (an id that
+  was never added is not created by replay), `remove` deletes. Done tasks
+  stay until removed.
+- `team_list` shows a compact per-member summary (counts by status and
+  the age of the member's newest task event); `get_member_tasks` returns
+  the full detail and, with no member named, the removed members too,
+  marked. Removed members' lists stay in the record but out of
+  `team_list`; for them the removal time replaces last-seen, and a member
+  with no task events shows none rather than an age. Last-seen is derived
+  from task events only — a member that works without touching its list
+  has no last-seen, which is exactly why the standing instructions make
+  keeping it current part of the work.
+- The log is per team record, like every other record file: dissolve
+  keeps it in the record for inspection with the user's own tools, and a
+  reconvened team starts a new record and a new log. The tools read the
+  live team and, like the other observation operations, refuse without a
+  convened team; removed members of a live team are included and marked.
+- Nothing bounds a member's list: done tasks stay until the member
+  removes them, and that hygiene is the member's own. `team_list` stays
+  bounded because it shows counts, and `get_member_tasks` is the opt-in
+  full detail.
+- The log is never watched: the wake watcher observes `reports.jsonl` and
+  `asks.jsonl` alone. A stale or empty list is a signal, not proof — the
+  teamwork skill says to check reports before concluding a member is
+  stalled, and never to terminate on a stale list alone.
+
 **Lifecycle:** convene → work → report → rate → dissolve.
 Dissolution-on-exit is a feature.
 
@@ -463,7 +505,8 @@ Quartermaster-facing (the interactive session):
 | Tool | Purpose |
 |---|---|
 | `convene` | form a team: draw a model per member (once) or pin one per member, spawn persistent RPC children, define mailboxes |
-| `team list` | members, live status, their descriptions and recommended use |
+| `team list` | members, live status, their descriptions and recommended use, plus each member's task summary when it keeps a list |
+| `get-member-tasks` | one member's or the whole team's task lists in full: titles, statuses, created/updated times — the quartermaster's "last seen" signal |
 | `read-channel` / `digest` | inspect mailbox traffic and reports on demand; reports, engine errors and asks also arrive as debounced wake digests |
 | `rate` | outcome-shaped rating → evidence store, at return-time |
 | `set-cost` / `set-override` | durable facts → models.yaml |
@@ -476,6 +519,7 @@ Child-facing (registered inside each spawned session):
 | `send` | mailbox message; lists only channels whose `from` matches |
 | `report` | task report to the quartermaster (rater-friendly payload: final message, files touched, errors, confidence) |
 | `request-permission` | the tier-2 ask |
+| `task-add` / `task-status` / `task-remove` / `task-list` | the member's own task list: wholly self-managed, visible only to the quartermaster, never a wake |
 
 Every child's spawn prompt is assembled with a constitutional
 introduction, injected by the extension in code (single-sourced, not

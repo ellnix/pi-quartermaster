@@ -33,7 +33,10 @@ import type {
 	OpenMailboxInput,
 	ConveneInput,
 	ConveneMailboxInput,
+	GetMemberTasksInput,
 	MemberStatus,
+	MemberTaskEntry,
+	MemberTasksResult,
 	ModelSource,
 	RemoveMemberInput,
 	SpecOverrideInput,
@@ -48,7 +51,7 @@ import type { Overrides } from "../matching/overrides.ts";
 import { recordDir } from "../config/paths.ts";
 import { NotGitError, WorktreeManager, worktreesReport, type Placement } from "./worktrees.ts";
 import { crewmanTools, type CrewHooks, type DeliveryDisposition, type SendReceipt } from "./crewman.ts";
-import { appendAsk, appendChannel, appendComposition, appendReport, appendResolution, askResolution, ensureRecord, pendingAsks, readReports } from "./record.ts";
+import { appendAsk, appendChannel, appendComposition, appendReport, appendResolution, askResolution, ensureRecord, memberTasks as replayMemberTasks, pendingAsks, readReports, type MemberTaskList } from "./record.ts";
 
 /** Set around child session creation; quartermaster.ts stays inert under it. */
 export const CHILD_MARKER = "QM_CHILD";
@@ -1531,6 +1534,8 @@ export class Fleet {
 	}
 
 	status(extraWarnings: string[] = []): TeamStatus {
+		// The task log is replayed once per status call, not once per member.
+		const taskLists = this.recordPath ? replayMemberTasks(this.recordPath) : new Map<string, MemberTaskList>();
 		const members: MemberStatus[] = [...this.members.values()].map((m) => ({
 			name: m.name,
 			definition: m.agent.definition !== m.name ? m.agent.definition : undefined,
@@ -1540,6 +1545,8 @@ export class Fleet {
 			modelSource: m.modelSource,
 			state: m.state,
 			note: m.note,
+			// A removed member's list stays in the record but out of team_list.
+			tasks: m.state === "removed" ? undefined : taskLists.get(m.name)?.summary,
 			workspace:
 				m.placement && m.placement.mode !== "shared"
 					? { mode: m.placement.mode, path: m.placement.path, branch: m.placement.branch, attachedTo: m.placement.attachedTo }
@@ -1563,6 +1570,49 @@ export class Fleet {
 	/** The quartermaster has read the reports so far; "unread" counts only newer ones. */
 	markReportsRead(): void {
 		if (this.recordPath) this.reportsSeen = readReports(this.recordPath).length;
+	}
+
+	/**
+	 * The members' own task lists: one named member, or the whole current
+	 * roster including its removed members (marked). Read-only — the member
+	 * owns its list — and derived by replaying the record's task log.
+	 */
+	memberTasks(input: GetMemberTasksInput): MemberTasksResult {
+		const lists = this.recordPath ? replayMemberTasks(this.recordPath) : new Map<string, MemberTaskList>();
+		const entry = (member: FleetMember): MemberTaskEntry => {
+			const list = lists.get(member.name);
+			return {
+				name: member.name,
+				state: member.state,
+				// Removed members keep their lists in the record; the flag says why
+				// they are out of team_list's summary, and the timestamp replaces
+				// last-seen for them.
+				removed: member.state === "removed" ? true : undefined,
+				removedAt: member.removedAt,
+				lastAt: list?.lastAt,
+				tasks: (list?.tasks ?? []).map((t) => ({
+					id: t.id,
+					title: t.title,
+					status: t.status,
+					createdAt: t.createdAt,
+					updatedAt: t.updatedAt,
+				})),
+			};
+		};
+		if (input.member !== undefined) {
+			const member = this.members.get(input.member);
+			if (!member) {
+				const roster = [...this.members.keys()];
+				return {
+					ok: false,
+					teamId: this.teamId,
+					members: [],
+					message: `no member named "${input.member}" — current team: ${roster.join(", ") || "none"}`,
+				};
+			}
+			return { ok: true, teamId: this.teamId, members: [entry(member)] };
+		}
+		return { ok: true, teamId: this.teamId, members: [...this.members.values()].map(entry) };
 	}
 
 	/** Tell both ends of a channel what changed, at their next message. */
@@ -1641,6 +1691,14 @@ function assembleSpawnPrompt(
 		"- Report results to the Quartermaster with the report tool at meaningful milestones and at completion. The report number it echoes back can be cited to steer you.",
 		"- Permission questions about actions outside your granted tools go to the Quartermaster via request-permission.",
 		"- Your task below is the whole of what the Quartermaster delegated. If it is incomplete or ambiguous, say so in a report instead of guessing.",
+		"",
+		"YOUR TASK LIST (task_add, task_status, task_remove, task_list):",
+		"- The list is wholly yours: the Quartermaster never edits it, and it never pings it.",
+		"- Only the Quartermaster can see it, not other crewmates.",
+		"- Keep it current as you go. It is how the Quartermaster knows you are working between reports: an empty or stale list reads as a stalled member, and can lead the Quartermaster to debug the system and possibly terminate the session.",
+		"- Even one task is a list: add \"Review builder's 4th iteration\" before you start, and add tasks as you find them (\"Check whether the auth flow is secure\").",
+		"- Mark a task done the moment it is. Done tasks may stay on the list until you remove them.",
+		"- A task is a few words, not a report.",
 	];
 	if (team.length > 0) {
 		lines.push("", "THE TEAM RIGHT NOW (besides you):");

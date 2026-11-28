@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 ### Added
+- Crewmen keep their own task lists, and the quartermaster can read them.
+  Each member gets `task_add`, `task_status`, `task_remove` and
+  `task_list` for a list it manages completely itself — todo, in
+  progress, done — and the standing instructions say what the list is
+  for: it is wholly the member's, only the quartermaster can see it, and
+  it never pings anyone. Every event (add, status change, removal) is
+  timestamped in one append-only `tasks.jsonl` per team record, and the
+  current lists are derived by replay, so a removed id is never reused.
+  `team_list` gains a compact per-member summary (counts by status and
+  the age of the newest task event), and a new `get_member_tasks` tool
+  returns the full detail for one member or the whole team, removed
+  members included and marked. That makes the newest task event the
+  quartermaster's "last seen" signal between reports. Task events never
+  wake the quartermaster and the log is never watched; a stale list is a
+  signal, not proof, and the teamwork skill says to check reports before
+  concluding a member is stalled.
+### Fixed
+- Record appends no longer glue a new entry onto a torn line left by a
+  crash mid-append. The torn fragment had no trailing newline, so the
+  next `appendFileSync` produced one unparseable line and the new, valid
+  entry was lost with it; appends now start a fresh line when the file
+  does not end in one. Logs already written are unaffected (a torn line
+  was and is skipped on read).
 - Crewmates are told how to use their mailboxes, not just that they have
   them. Their standing instructions list each channel with the template's
   description as its purpose, and carry a short protocol: ask before

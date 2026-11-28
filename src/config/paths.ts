@@ -40,7 +40,8 @@ export function recordDir(teamId: string): string {
 /**
  * The record's files. Named here, in one place, because the wake watcher
  * observes exactly two of them: reports.jsonl and asks.jsonl. Channel logs
- * under channels/ are never watched — inter-agent mail is not news.
+ * under channels/ are never watched — inter-agent mail is not news — and
+ * neither is tasks.jsonl: a task event is a progress signal, never a wake.
  */
 export function reportsFile(recordPath: string): string {
 	return path.join(recordPath, "reports.jsonl");
@@ -54,6 +55,14 @@ export function asksFile(recordPath: string): string {
 /** Composition history: members added and removed, with who/when/why. */
 export function compositionFile(recordPath: string): string {
 	return path.join(recordPath, "composition.jsonl");
+}
+
+/**
+ * The crewmen's task log: one append-only file for every member, replayed
+ * into each member's current list. Never watched and never a wake source.
+ */
+export function tasksFile(recordPath: string): string {
+	return path.join(recordPath, "tasks.jsonl");
 }
 
 /** Directory of per-mailbox channel logs. */

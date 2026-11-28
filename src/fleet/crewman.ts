@@ -2,8 +2,8 @@
  * Crewman tools: the tools a child session gets, passed as customTools
  * at session creation. Children never load the quartermaster surface —
  * the guard in quartermaster.ts keeps it out — so these are their only
- * channels: report to the quartermaster, ask through mailboxes.
- * (request_permission arrives with the permissions module.)
+ * channels: report to the quartermaster, ask through mailboxes, and keep
+ * a task list only the quartermaster can read.
  *
  * Every tool closes over the team record path, so traffic lands in files
  * the quartermaster can inspect on demand: visible, not in-context.
@@ -11,7 +11,7 @@
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { appendChannel, appendReport } from "./record.ts";
+import { appendChannel, appendReport, appendTask, formatTaskAge, memberTasks, type TaskStatus } from "./record.ts";
 
 export interface CrewHooks {
 	/**
@@ -80,7 +80,114 @@ export interface SendReceipt {
 
 
 export function crewmanTools(memberName: string, recordPath: string, hooks: CrewHooks): ToolDefinition[] {
+	/** A refusal: the member's own mistake, corrected and retried, never a report. */
+	const refuse = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true, details: {} });
+	const receipt = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
+	const statusLabel = (status: TaskStatus): string => (status === "in_progress" ? "in progress" : status);
+	const ownList = () => memberTasks(recordPath).get(memberName);
+	/** The ids a refusal can point at: every task the member still has. */
+	const ownIds = (): string => ownList()?.tasks.map((t) => `${t.id} (${statusLabel(t.status)})`).join(", ") || "none";
+	const removedWrite = "You were removed from the team; your task list was not changed.";
+
 	return [
+		{
+			name: "task_add",
+			label: "Add task",
+			description:
+				"Add a task to your own list. The list is wholly yours: the Quartermaster never " +
+				"edits it and it never pings the Quartermaster, but it is the only way it sees how " +
+				"your work is progressing between reports — only the Quartermaster can read it, not " +
+				"other crewmates. Add tasks as you find things, even small ones; a task is a few " +
+				"words, not a report.",
+			promptSnippet: "Keep your task list current with task_add/task_status/task_remove/task_list.",
+			parameters: Type.Object({
+				title: Type.String({ description: "What the task is, a few words (at most 200 characters)." }),
+			}),
+			async execute(_toolCallId: string, params: { title: string }) {
+				if (!hooks.isActive()) return refuse(removedWrite);
+				// One line per task on every surface that shows the list: a title with
+				// newlines would break team_list's and task_list's rendering.
+				const title = params.title.replace(/\s+/g, " ").trim();
+				if (title === "") return refuse("A task needs a title: task_add { title } — a few words, e.g. \"Check whether the auth flow is secure\".");
+				if (title.length > 200) return refuse(`That title is ${title.length} characters; keep a task to a few words (200 characters at most).`);
+				const id = `t${ownList()?.nextId ?? 1}`;
+				appendTask(recordPath, { ts: Date.now(), member: memberName, task: id, action: "add", title, status: "todo" });
+				return receipt(`${id} added (todo): ${title}`);
+			},
+		},
+		{
+			name: "task_status",
+			label: "Change task status",
+			description:
+				"Change one of your tasks between todo, in_progress and done. Mark a task done " +
+				"the moment it is; done tasks stay on the list until you remove them, so the " +
+				"Quartermaster can see what you have finished. Re-stating the status a task " +
+				"already has is how you signal you are still on it: it refreshes the timestamp. " +
+				"This never pings the Quartermaster.",
+			parameters: Type.Object({
+				task: Type.String({ description: "The task id, t1, t2, ... (from task_list)." }),
+				status: Type.Union([Type.Literal("todo"), Type.Literal("in_progress"), Type.Literal("done")], {
+					description: "todo, in_progress or done.",
+				}),
+			}),
+			async execute(_toolCallId: string, params: { task: string; status: TaskStatus }) {
+				if (!hooks.isActive()) return refuse(removedWrite);
+				const task = ownList()?.tasks.find((t) => t.id === params.task);
+				if (!task) {
+					const open = ownList()?.tasks.filter((t) => t.status !== "done").map((t) => `${t.id} (${statusLabel(t.status)})`).join(", ") || "none";
+					return refuse(`No task ${params.task} in your list. Open ids: ${open}. See task_list for the full list.`);
+				}
+				appendTask(recordPath, {
+					ts: Date.now(),
+					member: memberName,
+					task: task.id,
+					action: "status",
+					title: task.title,
+					status: params.status,
+				});
+				return receipt(`${task.id}: ${statusLabel(params.status)}`);
+			},
+		},
+		{
+			name: "task_remove",
+			label: "Remove task",
+			description:
+				"Remove a task from your own list once it no longer belongs there (finished and " +
+				"seen, or dropped). Removing does not erase the log: every add, status change and " +
+				"removal is timestamped for the Quartermaster. This never pings the Quartermaster.",
+			parameters: Type.Object({
+				task: Type.String({ description: "The task id, t1, t2, ... (from task_list)." }),
+			}),
+			async execute(_toolCallId: string, params: { task: string }) {
+				if (!hooks.isActive()) return refuse(removedWrite);
+				const task = ownList()?.tasks.find((t) => t.id === params.task);
+				if (!task) return refuse(`No task ${params.task} in your list. Your ids: ${ownIds()}. See task_list.`);
+				appendTask(recordPath, { ts: Date.now(), member: memberName, task: task.id, action: "remove", title: task.title });
+				return receipt(`${task.id} removed`);
+			},
+		},
+		{
+			name: "task_list",
+			label: "View own tasks",
+			description:
+				"View your own task list, oldest first, with each task's status and how long ago it " +
+				"was created and updated. Only you and the Quartermaster can read it; reading it " +
+				"never pings the Quartermaster.",
+			parameters: Type.Object({}),
+			async execute() {
+				const tasks = ownList()?.tasks ?? [];
+				if (tasks.length === 0) return receipt("No tasks yet.");
+				const now = Date.now();
+				return receipt(
+					tasks
+						.map(
+							(t) =>
+								`${t.id} [${statusLabel(t.status)}] ${t.title} (created ${formatTaskAge(t.createdAt, now)}, updated ${formatTaskAge(t.updatedAt, now)})`,
+						)
+						.join("\n"),
+				);
+			},
+		},
 		{
 			name: "report",
 			label: "Report to quartermaster",

@@ -305,6 +305,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		promptSnippet: "Convene a team of sub-agents for parallel or multi-role work.",
 		promptGuidelines: [
 			"Convene defines the relationship graph up front; open a mailbox mid-flight only as a recorded decision.",
+			"Choosing the shape comes before choosing the roster: when the team-strategy-assessment skill is available, match the task against the team schemas first.",
 			"Members never see your conversation: give each task enough to start, then guide with message_member.",
 		],
 		parameters: Type.Object({

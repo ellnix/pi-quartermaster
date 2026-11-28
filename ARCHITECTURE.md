@@ -11,8 +11,8 @@ The name is the design: a quartermaster equips troops and watches the
 supply lines, but does not tell the reviewer how to review.
 
 **Status:** implemented (v0.4.0) — fleet, mailboxes, permissions,
-matcher, evidence, and the two skills, built in the PR stack from
-issues #1-#8. This document remains the design rationale; the README
+matcher, evidence, and the three skills, built in the PR stack from
+issues #1 onward. This document remains the design rationale; the README
 carries day-to-day usage. Shaped by its review rounds: member-based rating, the channel
 repository (convene wiring as the single authority for endpoints,
 templates with ${from}/${to} substitution), message_member steering,
@@ -65,7 +65,7 @@ and tracking numbers on reports and messages.
 
 ## Shape
 
-One pi package: extensions + a small library + two procedural skills.
+One pi package: extensions + a small library + three procedural skills.
 
 ```
 pi-quartermaster/
@@ -78,7 +78,10 @@ pi-quartermaster/
 │   └── tools.ts        # the tool surface (below)
 ├── skills/
 │   ├── team-setup/     # procedural: first-run configuration
+│   ├── team-strategy-assessment/  # procedural: which team shape fits
+│   │   └── scripts/list_team_schemas.cjs
 │   └── teamwork/       # procedural: convening, routing, stewardship
+├── schemas/            # shipped team shapes (best practices, not defaults)
 ├── scripts/
 │   └── refresh-scores.cjs   # pull leaderboards → models.yaml suggestions
 └── package.json        # pi manifest: { "extensions": [...], "skills": [...] }
@@ -98,7 +101,9 @@ no per-repo setup, no repo footprint.
 | Project (optional) | `.pi/agents/`, `.pi/team/` | repo-specific agent and spec overrides | the repo; may stay empty forever |
 | Machine | evidence store, cost overrides | per-account reality (promotions are per-developer; effective costs cannot be shared) | each machine |
 
-The package itself carries none of this.
+The package itself carries none of the user's configuration. It does ship
+the six best-practice team schemas (`schemas/`) and the skills that read
+them — reference material, never the user's team.
 
 ---
 
@@ -542,10 +547,17 @@ the orchestrator follow:
 - **`team-setup`** — first-run: ask which providers the user can reach,
   which roles they want, write agent files and `models.yaml` priors,
   validate schemas, run the refresh script.
-- **`teamwork`** — the orchestrator's standing orders: inventory the team
-  before delegating; trivial tasks it does itself; non-trivial ones get
-  members; spec choice by task complexity (the qualitative call stays
-  with the quartermaster); escalations (auth/tenant/money diffs →
+- **`team-strategy-assessment`** — how to choose the team shape: run
+  `scripts/list_team_schemas.cjs`, match a schema's *when* to the task,
+  read the one that fits, follow its prose. The schemas themselves are
+  markdown under `schemas/` — no engine syntax, no enforcement; the
+  quartermaster is responsible for putting them into motion. "No team"
+  is an assessment outcome, not a schema.
+- **`teamwork`** — the orchestrator's standing orders: assess the task
+  against the team schemas first (`team-strategy-assessment`); inventory
+  the team before delegating; trivial tasks it does itself; non-trivial
+  ones get members; spec choice by task complexity (the qualitative call
+  stays with the quartermaster); escalations (auth/tenant/money diffs →
   security review at frontier; spec-bearing changes → business-logic
   review; view/CSS → designer); **rate at return-time**, catch unrated
   spawns before ending; when the user mentions access or pricing,

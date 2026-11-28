@@ -31,6 +31,9 @@ mailboxes.
 team/agents/<name>.md            # members: description, tools, inline spec
 team/mailboxes/<name>.md         # channel templates: preamble (no endpoints —
                                   # the convene wiring decides who talks to whom)
+team/schemas/<name>.md           # optional: your own team shapes, or edited
+                                  # copies of the shipped six (both are listed);
+                                  # user-level only — no project .pi/team/schemas
 team/models.yaml                  # score priors + cost (yours, never machine-rewritten)
 team/authority.jsonc              # which tool categories the quartermaster
                                   # may approve alone vs. must escalate
@@ -98,6 +101,24 @@ engine report with the message, which wakes you through its own switch
 (`wake.errors`, separate from `wake.reports`). The `wake` section of
 `authority.jsonc` turns any of these off.
 
+## Team schemas
+
+The team shapes are written down as **schemas** — markdown files with a
+`name`, a `description` saying when to use them, and prose describing the
+workflow. They are advice, not engine configuration: the quartermaster
+reads one and puts it into motion. The package ships six (review pair,
+two-reviewer pair, builder+reviewer, parallel builders, full team, full
+team with researcher); the `team-strategy-assessment` skill instructs the
+quartermaster to list them at the start of every task. A copy the user keeps in `team/schemas/` is
+listed alongside the shipped one of the same name, and is the one to
+read.
+
+From the package root:
+
+```sh
+node skills/team-strategy-assessment/scripts/list_team_schemas.cjs
+```
+
 ## Development
 
 ```sh
@@ -107,6 +128,7 @@ npx tsx scripts/smoke-config.ts [cwd]     # config discovery check
 npx tsx scripts/smoke-tools.ts            # tool surface check (explicit model field)
 npx tsx scripts/smoke-members.ts          # dynamic membership + model choice check
 npx tsx scripts/smoke-tasks.ts            # crewman task lists + get_member_tasks check
+npx tsx scripts/smoke-schemas.ts          # team schema listing + frontmatter check
 npx tsx scripts/smoke-matcher.ts          # draw distribution check
 npx tsx scripts/smoke-wake.ts             # wake digest + debounce check
 npx tsx scripts/smoke-steering.ts          # real-session steering delivery check (faux provider)

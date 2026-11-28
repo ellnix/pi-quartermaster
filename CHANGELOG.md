@@ -4,6 +4,29 @@
 
 ## [0.4.0]
 ### Added
+- Team shapes are codified as **schemas**: markdown files with a `name`,
+  a `description` saying when to use them, and prose describing the
+  workflow, shipped under `schemas/` and listed by the new
+  `team-strategy-assessment` skill. The skill's
+  `scripts/list_team_schemas.cjs` is a glorified grep: it walks the
+  package's schemas and the user's `team/schemas/` recursively, listing the
+  user's files first and printing each path with its raw frontmatter. It
+  parses no YAML, emits no JSON and matches nothing: the only filters are
+  mechanical (hidden names, non-markdown files, dependency trees), because
+  matching a description to the situation is the agent's job.
+  The package ships six: paired-with-reviewer,
+  paired-with-two-reviewers, builder-with-reviewer,
+  parallel-builders-with-reviewers, full-team, and
+  full-team-with-researcher. The script filters nothing but machine noise: a
+  schema the user keeps in `team/schemas/` is listed alongside the shipped
+  one of the same name, in two labelled sections, and the user's copy is the
+  one to read. The `teamwork` skill's standing orders open with the
+  assessment, and `team-setup` gains a Recommended schemas section that walks
+  the user through which shapes suit them: schemas are best practices, not
+  defaults, and nothing enforces them. `scripts/smoke-schemas.ts` proves the
+  listing: packaging, frontmatter extraction (BOM, CRLF, a block scalar with
+  an indented rule line), per-root ordering, seven-level nesting, symlinked
+  files, broken and empty frontmatter on stderr, and `~` expansion.
 - Crewmen keep their own task lists, and the quartermaster can read them.
   Each member gets `task_add`, `task_status`, `task_remove` and
   `task_list` for a list it manages completely itself — todo, in

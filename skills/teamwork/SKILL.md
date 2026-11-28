@@ -14,6 +14,12 @@ Standing orders for the quartermaster.
 
 ## When to convene
 
+- **Assess before planning** (quartermaster session only — a crewman has
+  no `convene_team` and keeps to its task). Every task from the user
+  starts with `team-strategy-assessment`: list the team schemas, match one
+  to the situation, read it if it fits. "No team" is a legitimate and
+  common outcome, but it is an outcome of the assessment, not a reason to
+  skip it.
 - **Trivial work you do yourself.** Delegation costs a spawn and a
   context; one-file edits and quick questions are cheaper done directly.
 - **Non-trivial or role-shaped work gets the team**: exploration that

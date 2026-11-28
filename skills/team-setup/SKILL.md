@@ -27,6 +27,11 @@ The user's answers, not defaults, decide the team.
      handles money, tenancy, or auth.
    - Which relationships should exist between members (who may ask whom
      for what) — these become mailbox templates.
+   - Which **team shapes** they expect to use: reading, review, build,
+     parallel build, outside research. These are schemas — see
+     [Recommended schemas](#recommended-schemas) — and the user's answer
+     tells you which of them to point at; the listing itself always shows
+     the full catalogue, since nothing is installed.
 3. **Write the agent files** to the agent dir (`team/agents/`,
      relocated wholesale by `PI_CODING_AGENT_DIR`; project overrides in
      `.pi/agents/`):
@@ -147,3 +152,41 @@ The user's answers, not defaults, decide the team.
 Never invent access the user did not confirm. A spec that draws models
 the user cannot reach fails at convening with a clear error — the
 interview is where that is prevented.
+
+## Recommended schemas
+
+Schemas are the team shapes written down: markdown files with a `name`, a
+`description` saying when to use them, and prose describing the workflow.
+The `team-strategy-assessment` skill tells the quartermaster to list them at
+the start of every task and read the one that matches. They are **best practices, not defaults** —
+the package ships the six below, and nothing forces the user's team into
+them.
+
+Walk the user through which shapes fit the work they actually expect to
+bring, and say plainly that they can copy any of them into
+`team/schemas/` to edit — the listing shows both, and the user's copy is
+the one to read. The listing is a catalogue, not the user's policy: the
+six are always printed, and what the user chooses here — and the shapes
+they say they will never use — is what the assessment should act on.
+Copying one into `team/schemas/` is how they make it theirs; copy none
+silently, and remember that a copy is a *user* schema, not configuration
+the engine reads.
+
+- **paired-with-reviewer** — the quartermaster writes, one reviewer reads
+  it cold. Four eyes. Recommended for anything non-trivial.
+- **paired-with-two-reviewers** — same, two reviewers on two model
+  families, independent. For consequential changes where one missed
+  finding is expensive.
+- **builder-with-reviewer** — one builder implements, one reviewer checks,
+  the quartermaster only sanity-checks. The basic two-agent flow, for
+  moderate complexity. Wire the pair's mailboxes so their questions settle
+  between them instead of arriving as unrefined reports.
+- **parallel-builders-with-reviewers** — several builders on discrete,
+  non-overlapping tasks, with one or more reviewers. Partition and fix the
+  shared contract before anyone starts.
+- **full-team** — scout first, then the user's clarification, then a
+  reviewer's risk assessment and the builder(s). Do not scout the codebase
+  yourself when handing the task to a scout.
+- **full-team-with-researcher** — the same, plus a researcher for outside
+  knowledge, with mailboxes to everyone: research coordination happens on
+  the channels, not through the quartermaster.

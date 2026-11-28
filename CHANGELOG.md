@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 ### Added
+- Crewmates are told how to use their mailboxes, not just that they have
+  them. Their standing instructions list each channel with the template's
+  description as its purpose, and carry a short protocol: ask before
+  assuming, answer on the channel you were asked on rather than in a
+  report, disagree with evidence and converge before reporting, claim
+  shared resources (test runs, dev databases, API quotas) before using
+  them, one subject per message citing the id answered. Every delivered
+  message names the reverse channel to reply on when the wiring has one,
+  and the `send`/`report` tool text says the same: settle first what a
+  crewmate can answer, and an unresolved disagreement is itself a finding.
+  The teamwork skill gains the pair-discussion pattern and the
+  anti-patterns that kept pairs reporting instead of talking; the
+  team-setup skill says to write a template's description as *when to use
+  it* and its preamble as *the traffic shape*, since both are read by the
+  crew.
 - Steering delivery is verified against a real session, not a stub:
   `scripts/smoke-steering.ts` builds an `AgentSession` on the faux provider
   and records every model request. A steer injected as the run starts (the

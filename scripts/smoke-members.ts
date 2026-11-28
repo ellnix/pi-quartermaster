@@ -1150,6 +1150,94 @@ log.length = 0;
 await fleet.dissolve();
 ok("dissolve does not double-dispose a removed member", !log.includes("dispose builder"));
 
+// A crewman is told what each channel is for, and how to use it (#51).
+{
+	const settle = () => new Promise((r) => setTimeout(r, 10));
+	const graph: any = {
+		agents: new Map([["builder", def("builder", spec)], ["reviewer", def("reviewer", spec)]]),
+		mailboxes: new Map([
+			[
+				"ask",
+				{
+					name: "ask",
+					description: "ask the reviewer to qualify a finding before you report it",
+					preamble: "FROM ${from} TO ${to}",
+					source: "user",
+					filePath: "",
+				},
+			],
+		]),
+		models: new Map(),
+		authority: {},
+		worktrees: DEFAULT_WORKTREES,
+		warnings: [],
+	};
+	const spawnFleet: any = new Fleet({} as any, graph, {} as any, {} as any);
+	spawnFleet.teamId = "t-spawn";
+	spawnFleet.recordPath = fs.mkdtempSync(`${os.tmpdir()}/qm-spawn-`);
+	const spawned: string[] = [];
+	const builderSession: any = {
+		async prompt(text: string, options?: any) {
+			spawned.push(text);
+			options?.preflightResult?.("queued");
+		},
+		async abort() {},
+		dispose() {},
+	};
+	spawnFleet.members.set("builder", { name: "builder", agent: def("builder", spec), spec, modelId: "p/b", session: builderSession, state: "unstarted", pendingDelivery: [], notices: [] });
+	spawnFleet.members.set("reviewer", { name: "reviewer", agent: def("reviewer", spec), spec, modelId: "p/r", session: { async prompt() {} }, state: "unstarted", pendingDelivery: [], notices: [] });
+	spawnFleet.openChannel({ name: "ask", from: "builder", to: "reviewer" }, true);
+	spawnFleet.message("builder", "start", false);
+	await settle();
+	const standing = spawned[0] ?? "";
+	ok(
+		"the standing instructions say what each channel is for",
+		standing.includes("CHANNELS YOU CAN SEND THROUGH") &&
+			standing.includes("ask__builder--reviewer -> reviewer: ask the reviewer to qualify a finding before you report it"),
+	);
+	ok(
+		"and give the protocol for using it",
+		standing.includes("Ask before you assume") &&
+			standing.includes("Answer where you were asked") &&
+			standing.includes("Claim shared resources"),
+	);
+	fs.rmSync(spawnFleet.recordPath, { recursive: true, force: true });
+}
+
+// A delivered message names the channel to answer on, when one exists (#51).
+{
+	const settle = () => new Promise((r) => setTimeout(r, 10));
+	const relay: any = new Fleet({} as any, config, {} as any, {} as any);
+	relay.teamId = "t-relay";
+	relay.recordPath = fs.mkdtempSync(`${os.tmpdir()}/qm-relay-`);
+	const inbox: string[] = [];
+	const inboxSession: any = {
+		async prompt(text: string, options?: any) {
+			inbox.push(text);
+			options?.preflightResult?.("queued");
+		},
+		async abort() {},
+		dispose() {},
+	};
+	relay.members.set("asker", { name: "asker", agent: def("asker"), spec, modelId: "p/a", session: { async prompt() {} }, state: "idle", pendingDelivery: [], notices: [] });
+	relay.members.set("answerer", { name: "answerer", agent: def("answerer"), spec, modelId: "p/b", session: inboxSession, state: "idle", pendingDelivery: [], notices: [] });
+	relay.openChannel({ name: "ask", from: "asker", to: "answerer" }, true);
+	relay.routeSend(relay.members.get("asker"), "ask__asker--answerer", "why this shape?", false);
+	await settle();
+	ok(
+		"without a reverse channel the message does not promise a reply path",
+		inbox.length === 1 && !inbox[0].includes("Reply on"),
+	);
+	relay.openChannel({ name: "ask", from: "answerer", to: "asker" }, true);
+	relay.routeSend(relay.members.get("asker"), "ask__asker--answerer", "and this one?", false);
+	await settle();
+	ok(
+		"with one, it names it",
+		inbox.length === 2 && inbox[1].includes("Reply on ask__answerer--asker"),
+	);
+	fs.rmSync(relay.recordPath, { recursive: true, force: true });
+}
+
 for (const [label, pass] of checks) console.log(`  ${label}: ${pass ? "ok" : "WRONG"}`);
 fs.rmSync(record, { recursive: true, force: true });
 if (checks.some(([, pass]) => !pass)) process.exit(1);

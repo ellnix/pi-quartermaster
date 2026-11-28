@@ -88,7 +88,11 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 				"Report your progress or result to the Quartermaster - the session that " +
 				"convened you and speaks with the user. Use at meaningful milestones and " +
 				"when your task completes. The quartermaster reads reports on demand; be " +
-				"complete and specific, because this may be all it sees of your work.",
+				"complete and specific, because this may be all it sees of your work. " +
+				"Settle first what a crewmate can answer: a question you can put on a mailbox " +
+				"belongs there, and a disagreement you resolved between you makes a better " +
+				"report than two that contradict each other. An unresolved disagreement is " +
+				"itself a finding - say who disagrees and about what.",
 			promptSnippet: "Report results to the Quartermaster with report.",
 			parameters: Type.Object({
 				status: Type.Union([Type.Literal("complete"), Type.Literal("partial"), Type.Literal("blocked")], {
@@ -168,21 +172,24 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 			name: "send",
 			label: "Send via mailbox",
 			description:
-				"Send a message to a crewmate through one of your open mailboxes. Mailboxes are " +
-				"sanctioned by the Quartermaster and you are expected to use them: talking " +
-				"directly to your crewmates lightens the Quartermaster's load, so prefer this " +
-				"to guessing or routing a question through a report. The recipient already " +
-				"knows who you are and is ready to accept your message - do not introduce " +
-				"yourself, just say what you need. By default a message waits until the " +
-				"recipient is idle; set steer: true when it must reach them during their " +
-				"current task - it joins their run and is delivered at their next model call, " +
-				"ahead of anything queued. Steer for corrections or a question that blocks " +
-				"you, not for courtesy or background. The engine frames and logs the delivery, " +
-				"and the Quartermaster sees all traffic. A tracking number is echoed back to " +
-				"you and can be cited when the Quartermaster steers you. A reply, if there is one, arrives later as a message to you (there is nothing to poll), and only if " +
-				"the recipient has a mailbox back to you; the send result tells you. Your instructions " +
-				"list your channels by name and recipient; anything beyond that about a " +
-				"channel is not your concern.",
+				"Send a message to a crewmate through one of your open mailboxes - the cheapest " +
+				"way to get what a crewmate knows, decided, or is about to do. Use it before " +
+				"assuming, to answer a question you were sent, to push back with evidence, and " +
+				"to claim a shared resource (a test run, a dev database, an API quota). A " +
+				"question put here is not relayed through the Quartermaster and does not wait " +
+				"for a report to be read. One subject per message; cite the id you are " +
+				"answering (m3) and do not restate your report. No introductions or " +
+				"pleasantries - the recipient knows who you are. By default a message waits " +
+				"until the recipient is idle; set steer: true when it must reach them during " +
+				"their current task - it joins their run and is delivered at their next model " +
+				"call, ahead of anything queued. Steer for corrections or a question that " +
+				"blocks you, not for courtesy or background. The engine frames and logs the " +
+				"delivery, and the Quartermaster sees all traffic. A tracking number is echoed " +
+				"back to you and can be cited when the Quartermaster steers you. A reply, if " +
+				"there is one, arrives later as a message to you (there is nothing to poll), " +
+				"and only if the recipient has a mailbox back to you; the send result tells " +
+				"you. Your instructions list your channels by name, recipient and purpose; " +
+				"anything beyond that about a channel is not your concern.",
 			promptSnippet: "Message crewmates directly through your sanctioned mailboxes with send - no introductions needed.",
 			parameters: Type.Object({
 				mailbox: Type.String({ description: "The mailbox name from your channels list." }),

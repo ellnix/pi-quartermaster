@@ -354,7 +354,18 @@ anthropic/claude-opus-4-8:
   no report: it never ran, and the convene or add_member result already
   says so synchronously.
 - Clarification traffic flows through sanctioned mailboxes: prose
-  between agents, off the quartermaster's context bus. A crewman's `send`
+  between agents, off the quartermaster's context bus. The engine has to
+  make that attractive, because a crewmate that does not see a use for a
+  channel will simply report to the quartermaster instead. So a member's
+  standing instructions list every channel with the template's
+  **description** (why the channel exists), and carry a short protocol:
+  ask before assuming, answer on the channel you were asked on, disagree
+  there with evidence and converge before reporting, claim shared
+  resources. Every delivered message names the **reverse channel** to
+  reply on, so reciprocity never depends on the recipient remembering
+  its listing. The quartermaster's side is documented in the teamwork
+  skill: say what the channel is for in both tasks, wire both
+  directions, and read the log instead of relaying. A crewman's `send`
   can also **steer**: with `steer: true` it joins the recipient's run the
   same way the quartermaster's steer does (delivered at its next model
   call, held while the run is prepared, starting a run if the member is

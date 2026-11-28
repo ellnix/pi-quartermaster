@@ -91,7 +91,11 @@
   run window takes at most three such interruptions; further ones queue as
   follow-ups. The quartermaster's `message_member` keeps its own default
   (wait until idle, `steer: true` to interrupt): its messages are
-  directives for the whole task, not conversation. Across runs a
+  directives for the whole task, not conversation. The channel log now
+  distinguishes a steer from a sender-asked wait, and a stale `steer`
+  argument is still honoured by its old meaning and called out in the
+  receipt. A quartermaster steer's receipt now says "(steering)" only when
+  it was actually steered or held, not when the budget queued it. Across runs a
   steered exchange is still bounded only by the runs themselves — every
   reply costs a run, as any follow-up would. The traffic log records which
   sends were steers, the recipient's framing says when a message is

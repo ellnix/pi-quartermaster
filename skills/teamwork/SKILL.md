@@ -329,9 +329,9 @@ user's tree.
   default: a mailbox `send` joins the recipient's run, and `wait: true`
   asks for a queued delivery, because two crewmates talking across a task
   boundary would otherwise spend a whole run per reply. A run window takes
-  at most three interruptions; the rest queue as follow-ups. Across runs
-  an exchange still costs a run per reply. Steer for corrections; wait for
-  background.
+  at most three interruptions; the rest queue as follow-ups. Across runs,
+  once a run has ended, an exchange still needs a run per reply. For your
+  own messages: steer for corrections, wait for background.
 - **Permission asks**: `pending_asks` shows each ask with its policy
   classification. Auto-approvable categories you may resolve alone.
   Escalate-only categories require the user's confirmation quoted in

@@ -584,11 +584,15 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	ok("a crewman send joins the run by default", sent.length === 1 && sent[0].wait === undefined && joined.content[0].text.includes("next model call"));
 	const queuedSend = await send.execute("t2", { mailbox: "ask", body: "later", wait: true });
 	ok("wait: true queues until the recipient is idle", sent[1].wait === true && queuedSend.content[0].text.includes("when idle"));
-	const sendParams = (send.parameters?.properties ?? {}) as Record<string, any>;
+	const legacyWait = await send.execute("t3", { mailbox: "ask", body: "old prompt", steer: false } as any);
 	ok(
-		"the send schema offers wait and no longer steer",
-		sendParams.wait?.type === "boolean" && sendParams.steer === undefined && /joins the recipient's run by default/.test(send.description),
+		"a stale steer: false still means wait, and the receipt says the flag is gone",
+		sent[2].wait === true && legacyWait.content[0].text.includes("steer` is no longer a parameter"),
 	);
+	const legacySteer = await send.execute("t4", { mailbox: "ask", body: "old prompt", steer: true } as any);
+	ok("a stale steer: true still joins the run", sent[3].wait === undefined && legacySteer.content[0].text.includes("no longer a parameter"));
+	const sendParams = (send.parameters?.properties ?? {}) as Record<string, any>;
+	ok("the send schema offers wait and no longer steer", sendParams.wait?.type === "boolean" && sendParams.steer === undefined);
 }
 
 // A crewman manages its own task list (issue #52): the tools exist, write
@@ -641,7 +645,10 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	await settle();
 	ok("wait: true waits for the run to settle", typeof later !== "string" && mail.members.get("recipient").pendingDelivery.length === 1 && later.delivery === "queued");
 	const log = readChannelLog(mail.recordPath, "ask");
-	ok("the traffic log records which send was a steer", log.length === 2 && log[0].steer === true && log[1].steer === undefined);
+	ok(
+		"the traffic log records a steer and an asked-for wait",
+		log.length === 2 && log[0].steer === true && log[0].wait === undefined && log[1].steer === undefined && log[1].wait === true,
+	);
 
 	// The run's steering budget bounds a peer-to-peer loop.
 	const sender = mail.members.get("sender");
@@ -654,6 +661,11 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	ok("a run takes a bounded number of steers, then queues them", queuedSteers.join(",") === "steered,steered,queued" && mail.members.get("recipient").pendingDelivery.length === 1);
 	const overBudgetEntry = mail.members.get("recipient").pendingDelivery.find((m: any) => m.text.includes("steer 4"));
 	ok("an over-budget steer is framed as a follow-up, not a steer", overBudgetEntry !== undefined && !overBudgetEntry.text.includes("steering message"));
+	const overBudgetLog = readChannelLog(mail.recordPath, "ask").find((e) => e.body === "steer 4");
+	ok(
+		"the log tells a budget-forced queue from an asked-for wait",
+		overBudgetLog !== undefined && overBudgetLog.steer === undefined && overBudgetLog.wait === undefined,
+	);
 	// The budget is per run window: a settlement gives the next run a fresh one.
 	mail.onSessionEvent(mail.members.get("recipient"), { type: "agent_start" });
 	mail.onSessionEvent(mail.members.get("recipient"), { type: "agent_settled", aborted: false });
@@ -1177,6 +1189,47 @@ void scoutS;
 log.length = 0;
 await fleet.dissolve();
 ok("dissolve does not double-dispose a removed member", !log.includes("dispose builder"));
+
+// The crewman tool and the fleet agree on the default: a wait: true send must
+// reach the session as a queued delivery, not a steer (review finding).
+{
+	const settle = () => new Promise((r) => setTimeout(r, 10));
+	const wire: any = new Fleet({} as any, config, {} as any, {} as any);
+	wire.teamId = "t-wire";
+	wire.recordPath = fs.mkdtempSync(`${os.tmpdir()}/qm-wire-`);
+	const called: Array<{ text: string; options?: any }> = [];
+	const peerSession: any = {
+		async prompt(text: string, options?: any) {
+			called.push({ text, options });
+			options?.preflightResult?.("queued");
+		},
+		async abort() {},
+		dispose() {},
+	};
+	wire.members.set("asker", { name: "asker", agent: def("asker"), spec, modelId: "p/a", session: { async prompt() {} }, state: "idle", pendingDelivery: [], notices: [] });
+	wire.members.set("peer", { name: "peer", agent: def("peer"), spec, modelId: "p/p", session: peerSession, state: "working", pendingDelivery: [], notices: [] });
+	wire.openChannel({ name: "ask", from: "asker", to: "peer" }, true);
+	const wiredTools = crewmanTools("asker", wire.recordPath, {
+		onSend: (mailbox, body, wait) => wire.routeSend(wire.members.get("asker"), mailbox, body, wait),
+		onAsk: async () => ({ approve: true, note: "" }),
+		isActive: () => true,
+		workspace: () => undefined,
+	});
+	const wiredSend = wiredTools.find((t: any) => t.name === "send") as any;
+	const joined = await wiredSend.execute("e1", { mailbox: "ask__asker--peer", body: "join me" });
+	await settle();
+	ok(
+		"the crewman tool's default joins the run end to end",
+		called.length === 1 && called[0].options?.streamingBehavior === "steer" && joined.content[0].text.includes("next model call"),
+	);
+	const queued = await wiredSend.execute("e2", { mailbox: "ask__asker--peer", body: "later", wait: true });
+	await settle();
+	ok(
+		"and wait: true queues end to end",
+		called.length === 1 && wire.members.get("peer").pendingDelivery.length === 1 && queued.content[0].text.includes("when idle"),
+	);
+	fs.rmSync(wire.recordPath, { recursive: true, force: true });
+}
 
 // A crewman is told what each channel is for, and how to use it (#51).
 {

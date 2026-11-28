@@ -980,7 +980,9 @@ export class Fleet {
 			from: channel.from,
 			to: channel.to,
 			body,
-			...(asSteer ? { steer: true } : {}),
+			// Three distinct cases for a reader of the log: steered (marker),
+			// sender asked to wait (`wait`), or over budget (neither).
+			...(asSteer ? { steer: true } : wait ? { wait: true } : {}),
 		});
 		const delivery = this.deliver(recipient, channel.id, channel.from, channel.to, body, wait ? "followUp" : "steer", entry.id);
 		const back = [...this.channels.values()].find((c) => !c.closed && c.from === channel.to && c.to === member.name);
@@ -1049,7 +1051,7 @@ export class Fleet {
 			held: "held for the run it is preparing",
 			queued: "queued until it is idle",
 		}[delivery];
-		return { ok: true, message: `sent to ${memberName} as ${entry.id}${steer ? " (steering)" : ""} — ${when}` };
+		return { ok: true, message: `sent to ${memberName} as ${entry.id}${delivery === "steered" || delivery === "held" ? " (steering)" : ""} — ${when}` };
 	}
 
 	private deliver(
@@ -1718,7 +1720,7 @@ function assembleSpawnPrompt(
 			"",
 			"HOW TO USE THEM:",
 			"- Ask before you assume. If your work turns on what a crewmate knows, decided, or is about to do, send one focused question and say what you will do with the answer. Routed through the Quartermaster it costs a turn and comes back as a relay.",
-			"- A message joins their run by default: it reaches them at their next model call, so a question and its answer do not each cost a whole run. Set wait: true only for background that can wait for them to be idle. A run takes at most three of these interruptions; after that a message waits, and the send result says so.",
+			"- A message joins their run by default: it reaches them at their next model call, so a question and its answer do not each cost a whole run. Set wait: true for anything that is not needed now — background, a notice, a claim on a shared resource — and for nothing else: a blocking question is what earns an interruption. A run takes at most three interruptions in total, whoever sends them; after that a message waits, and the send result says so. A default message also overtakes anything you queued earlier with wait: true.",
 			"- Answer where you were asked. A message that reaches you is work: reply on that channel, not in your report. The report is the outcome for the Quartermaster; the answer belongs to the person who asked. Replying joins their run too, so answer while the question is still live.",
 			"- Disagree on the channel, with evidence. A disagreement you settle is a better report than two that contradict each other. Two exchanges is usually enough; if you still disagree, say so in your report — an unresolved disagreement is itself a finding.",
 			"- Claim shared resources before you use them — a test run, a dev database, an API quota, a build — and say when you are done. If you share one with a crewmate you have no channel to, say so in your report instead of guessing.",
@@ -1733,7 +1735,7 @@ function assembleSpawnPrompt(
 			lines.push(`- ${ch.id} <- ${ch.from}${purpose ? `: ${purpose}` : ""}`);
 		}
 		lines.push(
-			"An arriving message carries its id and, when one exists, the channel to reply on. A message that arrives while you are running is delivered when the run settles (a steered one at your next model call): answer it before you start the next step if it is a decision you need, otherwise carry on and answer when it does not block you — on the channel, not in your report.",
+			"An arriving message carries its id and, when one exists, the channel to reply on. Most arrive mid-run, at your next model call, because that is what a mailbox send does by default; one sent with wait: true arrives only when the run settles. Treat either as work: answer it before you start the next step if it is a decision you need, otherwise carry on and answer when it does not block you — on the channel, not in your report.",
 		);
 	}
 	if (workspace.length > 0) lines.push("", ...workspace);

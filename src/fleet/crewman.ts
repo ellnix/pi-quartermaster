@@ -286,10 +286,12 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 				"subject per message, cite the id you are answering, no restating your report, " +
 				"no pleasantries. A message joins the recipient's run by default: it is " +
 				"delivered at their next model call, ahead of anything queued, so a question " +
-				"and its answer do not each cost a whole run. Set wait: true for background " +
-				"that can wait - the message is then delivered only once the recipient is " +
-				"idle. A run takes at most three such interruptions; after that a message " +
-				"waits, and the send result says so. The engine frames and logs the " +
+				"and its answer do not each cost a whole run. A blocking question is what " +
+				"earns that interruption - a claim, a notice, or background you need no " +
+				"answer to now goes with wait: true, and is then delivered once the " +
+				"recipient's run settles (or immediately, starting them, if they are idle or " +
+				"unstarted). A run takes at most three interruptions in total, whoever sends " +
+				"them; after that a message waits, and the send result says so. The engine frames and logs the " +
 				"delivery, and the Quartermaster sees all traffic. A tracking number is echoed " +
 				"back to you and can be cited when the Quartermaster steers you. A reply, if " +
 				"there is one, arrives later as a message to you (there is nothing to poll), " +
@@ -303,8 +305,9 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 				wait: Type.Optional(
 					Type.Boolean({
 						description:
-							"True: wait until the recipient is idle (background, nothing needed now). " +
-							"False (default): join the recipient's run at its next model call (starts it if idle).",
+							"True: deliver after the recipient's current run, when it is idle (starts it if it is idle or unstarted) - " +
+							"for background, notices and claims nothing depends on yet. " +
+							"False (default): join its run at the next model call.",
 					}),
 				),
 			}),
@@ -313,7 +316,12 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 				params: { mailbox: string; body: string; wait?: boolean },
 			) {
 				const { onSend } = hooks;
-				const result = onSend(params.mailbox, params.body, params.wait);
+				// `steer` was this tool's flag before the default flipped. It is gone
+				// from the schema, but a stale prompt can still pass it: honor it as
+				// the old meaning rather than silently reversing it, and say so back.
+				const legacy = (params as { steer?: boolean }).steer;
+				const wait = params.wait ?? (legacy === false ? true : undefined);
+				const result = onSend(params.mailbox, params.body, wait);
 				if (typeof result === "string") {
 					return {
 						content: [{ type: "text", text: result }],
@@ -336,7 +344,10 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 								`Sent via ${params.mailbox} as ${result.id}: ${when[result.delivery] ?? when.queued}; the Quartermaster sees it always. ${result.id} can be cited to reference this message. ` +
 								(result.replyChannel
 									? `They can answer on ${result.replyChannel}; the answer arrives later as a message to you. You cannot poll for it: carry on with other work, or report what you are waiting on.`
-									: "They have no mailbox back to you, so do not wait for a reply here; if you need an answer, say so in your report."),
+									: "They have no mailbox back to you, so do not wait for a reply here; if you need an answer, say so in your report.") +
+								(legacy !== undefined
+									? " Note: `steer` is no longer a parameter - a send joins the run by default, and `wait: true` queues it."
+									: ""),
 						},
 					],
 					details: { mailbox: params.mailbox, id: result.id },

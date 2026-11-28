@@ -591,6 +591,11 @@ ok("a failed add says why in its warnings", (bad.warnings ?? []).some((w: string
 	);
 	const legacySteer = await send.execute("t4", { mailbox: "ask", body: "old prompt", steer: true } as any);
 	ok("a stale steer: true still joins the run", sent[3].wait === undefined && legacySteer.content[0].text.includes("no longer a parameter"));
+	const explicitFalse = await send.execute("t5", { mailbox: "ask", body: "explicit default", wait: false });
+	ok(
+		"an explicit wait: false joins, like the default",
+		sent[4].wait === false && explicitFalse.content[0].text.includes("next model call"),
+	);
 	const sendParams = (send.parameters?.properties ?? {}) as Record<string, any>;
 	ok("the send schema offers wait and no longer steer", sendParams.wait?.type === "boolean" && sendParams.steer === undefined);
 }

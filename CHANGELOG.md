@@ -26,7 +26,10 @@
   defaults, and nothing enforces them. `scripts/smoke-schemas.ts` proves the
   listing: packaging, frontmatter extraction (BOM, CRLF, a block scalar with
   an indented rule line), per-root ordering, seven-level nesting, symlinked
-  files, broken and empty frontmatter on stderr, and `~` expansion.
+  files, broken and empty frontmatter on stderr, and `~` expansion. The
+  teamwork skill also gains a short "Write for the reader" rule: a schema
+  or task that ships to every user must not assume this repository's
+  toolchain, this team's roles, or this session's context.
 - Crewmen keep their own task lists, and the quartermaster can read them.
   Each member gets `task_add`, `task_status`, `task_remove` and
   `task_list` for a list it manages completely itself — todo, in

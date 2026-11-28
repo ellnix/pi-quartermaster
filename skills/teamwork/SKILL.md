@@ -84,6 +84,18 @@ Standing orders for the quartermaster.
    the task text against the diff; view/CSS changes → an agent that can
    see images, with screenshots.
 
+## Write for the reader
+
+Everything you write is read by someone who does not have your session. A
+member gets one task and no transcript; the user gets one sentence and no
+tool log; a schema or an agent file is read by a stranger on another
+machine, in a repository that may not have npm, a smoke suite, or the
+roles you named. So before you send, read it as that reader: what do they
+have, what is true only of this repository or this session, and would
+they know what you meant? Write the reader down first when the artifact
+outlives the moment — a skill, a schema, a spec — and cut everything that
+only makes sense from where you sit.
+
 ## Worked examples
 
 **Every agent and mailbox name below is a placeholder.** `<implementer>`, `<reviewer>`, `<explorer>` and `<mailbox ...>` stand for whatever the

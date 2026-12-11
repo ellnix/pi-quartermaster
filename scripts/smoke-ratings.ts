@@ -13,7 +13,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createEngine } from "../src/create-engine.ts";
-import { loadEvidence, recordOutcome } from "../src/matching/evidence.ts";
+import { loadEvidence, recordOutcome, withEvidenceLock } from "../src/matching/evidence.ts";
 import { appendRating, findRating, ratingsFile } from "../src/matching/ratings.ts";
 
 fs.rmSync(process.env.PI_CODING_AGENT_DIR, { recursive: true, force: true });
@@ -124,6 +124,33 @@ if (process.getuid?.() !== 0) {
 	ok("and the evidence shift is undone", JSON.stringify(counts()) === before, JSON.stringify({ before: JSON.parse(before), after: counts() }));
 	const retry = await engine.reviseRating({ rating: rating.id, outcome: 0.6, note: "retry" });
 	ok("a retry then lands once", retry.ok && /0\.3 .*→ 0\.6/.test(retry.message), retry.message);
+}
+
+// A lock whose token is not ours is never released by us.
+{
+	const lock = path.join(process.env.PI_CODING_AGENT_DIR!, "team", ".evidence.lock");
+	withEvidenceLock(() => {
+		fs.writeFileSync(path.join(lock, "owner"), "someone-else");
+	});
+	ok("release leaves a lock carrying another holder's token", fs.existsSync(lock));
+	fs.rmSync(lock, { recursive: true, force: true });
+	ok("a throwing section still releases its own lock", (() => {
+		try {
+			withEvidenceLock(() => {
+				throw new Error("boom");
+			});
+		} catch {}
+		return !fs.existsSync(lock);
+	})());
+}
+
+// An unreadable evidence.json is refused, never overwritten with one trial.
+{
+	const file = path.join(process.env.PI_CODING_AGENT_DIR!, "team", "evidence.json");
+	fs.writeFileSync(file, '{"p/builder": {"code": {"a": 3, "b"');
+	const refused = await engine.reviseRating({ rating: rating.id, outcome: 0.1, note: "on a corrupt store" });
+	ok("a corrupt evidence.json refuses the revision", !refused.ok && /not valid JSON/.test(refused.message), refused.message);
+	ok("and the corrupt file is left for the user", fs.readFileSync(file, "utf8").startsWith('{"p/builder": {"code": {"a": 3'));
 }
 
 if (failures > 0) {

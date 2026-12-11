@@ -84,6 +84,22 @@ export function loadEvidence(): EvidenceStore {
  * one loaded; mutating a stale copy and saving it would erase that work.
  */
 export function refreshEvidence(store: EvidenceStore): void {
+	// Strict, unlike loadEvidence: a missing file is an empty store, but an
+	// unreadable one is refused. Refreshing to "fresh" and then saving one
+	// trial would overwrite every model's evidence with it.
+	let raw: string | undefined;
+	try {
+		raw = fs.readFileSync(EVIDENCE_FILE(), "utf8");
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+	}
+	if (raw !== undefined) {
+		try {
+			JSON.parse(raw);
+		} catch {
+			throw new Error(`${EVIDENCE_FILE()} is not valid JSON — fix or remove it by hand; nothing was recorded, so the evidence in it is not overwritten`);
+		}
+	}
 	const fresh = loadEvidence();
 	store.clear();
 	for (const [model, dims] of fresh) store.set(model, dims);
@@ -93,30 +109,70 @@ const LOCK_DIR = () => path.join(teamDir(), ".evidence.lock");
 const LOCK_WAIT_MS = 5000;
 const LOCK_STALE_MS = 30000;
 
+function lockToken(dir: string): string | undefined {
+	try {
+		return fs.readFileSync(path.join(dir, "owner"), "utf8");
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * Run a read-modify-write of the evidence and the ratings ledger under a
  * cross-process lock (an atomic mkdir), so two sessions sharing the agent dir
- * cannot interleave: refresh, mutate, save and append happen as one step. A
- * lock older than LOCK_STALE_MS belongs to a crashed session and is broken.
+ * cannot interleave: refresh, mutate, save and append happen as one step.
  * Synchronous on purpose: every caller is a short file operation.
+ *
+ * Each holder writes a unique token into the lock. A lock older than
+ * LOCK_STALE_MS belongs to a crashed session and is broken by renaming it
+ * aside (atomic: one waiter wins) and checking the token it observed is the
+ * one it moved; a waiter that moved a fresher lock puts it back. Release
+ * removes the lock only while it still carries the holder's own token.
  */
 export function withEvidenceLock<T>(fn: () => T): T {
 	fs.mkdirSync(teamDir(), { recursive: true });
 	const lock = LOCK_DIR();
+	const token = `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 	const started = Date.now();
 	for (;;) {
 		try {
 			fs.mkdirSync(lock);
+			try {
+				fs.writeFileSync(path.join(lock, "owner"), token);
+			} catch (err) {
+				fs.rmSync(lock, { recursive: true, force: true });
+				throw err;
+			}
 			break;
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+			let stale = false;
+			let seen: string | undefined;
 			try {
-				if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
-					fs.rmSync(lock, { recursive: true, force: true });
-					continue;
-				}
+				stale = Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS;
+				seen = lockToken(lock);
 			} catch {
 				continue; // released between our mkdir and stat
+			}
+			if (stale) {
+				const aside = `${lock}.stale-${token}`;
+				try {
+					fs.renameSync(lock, aside);
+				} catch {
+					continue; // another waiter broke it first
+				}
+				if (lockToken(aside) !== seen) {
+					// We moved a lock someone took after we judged it stale: put it back.
+					try {
+						fs.renameSync(aside, lock);
+					} catch {
+						// A third holder is in; the moved lock's owner will find its
+						// token gone at release and leave the live lock alone.
+					}
+					continue;
+				}
+				fs.rmSync(aside, { recursive: true, force: true });
+				continue;
 			}
 			if (Date.now() - started > LOCK_WAIT_MS) {
 				throw new Error(`the evidence store is locked by another session (${lock}); nothing was recorded — try again`);
@@ -127,7 +183,7 @@ export function withEvidenceLock<T>(fn: () => T): T {
 	try {
 		return fn();
 	} finally {
-		fs.rmSync(lock, { recursive: true, force: true });
+		if (lockToken(lock) === token) fs.rmSync(lock, { recursive: true, force: true });
 	}
 }
 

@@ -351,7 +351,13 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 						// The ledger must not say the old outcome while the evidence
 						// holds the new one: a retry would shift twice. Undo.
 						for (const { dimension, weight } of rating.dimensions) shiftTrial(state.evidence, rating.model, dimension, outcome, rating.outcome, weight);
-						saveEvidence(state.evidence);
+						try {
+							saveEvidence(state.evidence);
+						} catch {
+							throw new Error(
+								`${(err as Error).message} — and undoing the evidence shift failed too: evidence.json holds ${outcome} for ${rating.id} while the ledger still says ${rating.outcome}. Do not retry; tell the user`,
+							);
+						}
 						throw err;
 					}
 					logEvidence(rating.dimensions.map(({ dimension }) => ({ model: rating.model, dimension, rating: rating.id, revised: rating.outcome, outcome, note: input.note })));

@@ -7,7 +7,8 @@
  *   npx tsx scripts/smoke-tools.ts
  */
 
-import quartermaster from "../src/quartermaster.ts";
+import quartermaster, { waitingNote } from "../src/quartermaster.ts";
+import { DEFAULT_WAKE } from "../src/config/authority.ts";
 import { RATING_BANDS } from "../src/matching/rating.ts";
 
 const tools = new Map<string, any>();
@@ -66,6 +67,22 @@ const checks: Array<[string, boolean]> = [
 	],
 	["the rating tool prices the top band at a note", /refused without/.test(tools.get("rate_member")?.description ?? "")],
 	["the rating tool names a competent run's band", /around 0\.5/.test(tools.get("rate_member")?.description ?? "")],
+	[
+		"convene_team names the sleep anti-pattern and wakes (#63)",
+		/sleep/.test(tools.get("convene_team")?.description ?? "") &&
+			/wake/.test(tools.get("convene_team")?.description ?? "") &&
+			(tools.get("convene_team")?.promptGuidelines ?? []).some((g: string) => /sleep/.test(g) && /wake/.test(g)),
+	],
+	[
+		"the convene result tells the quartermaster to end its turn, not sleep",
+		/End your turn/.test(waitingNote(DEFAULT_WAKE)) && /do not `sleep`/.test(waitingNote(DEFAULT_WAKE)),
+	],
+	[
+		"the convene note does not promise wakes that are switched off",
+		!/reports/.test(waitingNote({ ...DEFAULT_WAKE, reports: "off" })) &&
+			/Wakes are off/.test(waitingNote({ ...DEFAULT_WAKE, reports: "off", asks: "off", errors: "off" })) &&
+			waitingNote(null) === "",
+	],
 	[
 		"the rating tool renders every band from the standard",
 		RATING_BANDS.every((band) => (tools.get("rate_member")?.description ?? "").includes(band.name)),

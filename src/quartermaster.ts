@@ -17,7 +17,7 @@ import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-codi
 import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { createEngine } from "./create-engine.ts";
-import { DEFAULT_WAKE } from "./config/authority.ts";
+import { DEFAULT_WAKE, type WakePolicy } from "./config/authority.ts";
 import { RATING_BANDS, bandRange } from "./matching/rating.ts";
 import {
 	WAKE_CUSTOM_TYPE,
@@ -119,6 +119,29 @@ export function teamText(status: TeamStatus): { content: { type: "text"; text: s
 		lines.push(`warning: ${w}`);
 	}
 	return text(lines.join("\n"));
+}
+
+/**
+ * The line convene_team appends to a fresh team: how to wait for it. Issue
+ * #63 — the teamwork skill names `sleep` as an anti-pattern, but a skill can go
+ * unread; the convene result cannot. Policy-aware, so a quartermaster whose
+ * wakes are switched off is not told to wait for a wake that never comes.
+ * Exported so the smoke scripts can assert on it.
+ */
+export function waitingNote(policy: WakePolicy | null): string {
+	if (!policy) return "";
+	const woken = [
+		policy.reports === "immediate" ? "reports" : "",
+		policy.asks === "immediate" ? "permission asks" : "",
+		policy.errors === "immediate" ? "run errors" : "",
+	].filter(Boolean);
+	if (woken.length === 0) {
+		return "Wakes are off in authority.jsonc: check on the team with team_list and read_channel \"reports\" when you return to it. Do not `sleep` waiting for it.";
+	}
+	return (
+		`Waiting: ${woken.join(", ")} wake you on their own as digests. End your turn to wait for the team - ` +
+		"do not `sleep`, and do not poll read_channel in a loop; both only burn wall-clock."
+	);
 }
 
 function modelLabel(m: MemberStatus): string {
@@ -301,12 +324,15 @@ export default function quartermaster(pi: ExtensionAPI): void {
 			"drawn and wired but idle and not started, costing nothing until its first " +
 			"message_member starts it), and you can guide a member step by step afterwards with " +
 			"message_member. Declare the channel repository up front: every channel to open, " +
-			"with its endpoints - this wiring is the single authority for who talks to whom.",
+			"with its endpoints - this wiring is the single authority for who talks to whom. " +
+			"Once convened, reports, permission asks and run errors wake you on their own: end your " +
+			"turn to wait for them - never `sleep` or poll read_channel in a loop.",
 		promptSnippet: "Convene a team of sub-agents for parallel or multi-role work.",
 		promptGuidelines: [
 			"Convene defines the relationship graph up front; open a mailbox mid-flight only as a recorded decision.",
 			"Choosing the shape comes before choosing the roster: when the team-strategy-assessment skill is available, match the task against the team schemas first.",
 			"Members never see your conversation: give each task enough to start, then guide with message_member.",
+			"Never `sleep` or poll read_channel to wait for a team: reports, asks and errors arrive as wakes, so end your turn and let them land.",
 		],
 		parameters: Type.Object({
 			members: Type.Array(
@@ -334,7 +360,10 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		execute: async (_id, params: ConveneInput, _sig, _up, ctx) => {
 			const status = await getEngine(ctx).convene(params);
 			followTeam(engine);
-			return teamText(status);
+			const result = teamText(status);
+			const note = status.convened ? waitingNote(engine?.wakeSource()?.policy ?? null) : "";
+			if (note) result.content[0].text += `\n\n${note}`;
+			return result;
 		},
 	});
 

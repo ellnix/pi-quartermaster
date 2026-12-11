@@ -8,6 +8,11 @@
   quartermaster to end its turn rather than `sleep` or poll `read_channel`.
   The note follows the `wake` policy, so switched-off wakes are never
   promised. A skill can go unread; the convene result cannot.
+- The `team-strategy-assessment` skill now sends the reader to the
+  `teamwork` skill (#64), in its description and up front in its body:
+  picking a shape without knowing how a team is run (task briefs, wakes,
+  rating, anti-patterns) was leading to strategies chosen on half the
+  context. `smoke-schemas.ts` asserts the pointer.
 
 ## [0.5.0]
 ### Added

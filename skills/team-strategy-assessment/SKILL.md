@@ -7,7 +7,8 @@ description: >-
   and you choose the one this task calls for. It applies to the session
   that can convene teams — if your tools include `convene_team`, that is
   you; a convened crewman has no such tool and should ignore this. Also
-  use it when a task changes shape mid-flight.
+  use it when a task changes shape mid-flight. Read it together with the
+  `teamwork` skill, which covers how the chosen team is run.
 ---
 
 # Team strategy assessment
@@ -16,6 +17,14 @@ description: >-
 you are the session that convenes and this skill is yours. A convened
 member has no `convene_team`; the team it works in was chosen for it, its
 job is its task, and it should ignore this skill.
+
+**Read the `teamwork` skill too.** This skill only picks a shape; the
+`teamwork` skill is how a team is actually run — when a team is worth it
+at all, writing tasks members can start from, channels, wakes, steering,
+rating, and the anti-patterns (like `sleep`-polling for reports). If it
+is in your available skills and you have not read it this session, read
+it before you settle on a shape: the choice between "no team" and a
+schema depends on it, and every schema assumes you know it.
 
 A schema is a team shape written down in advance: a markdown file with a
 `name`, a `description` saying *when to use it*, and prose describing the
@@ -88,7 +97,9 @@ on every message.
    say briefly to yourself why the shape fits before you start. If the
    task changes mid-flight — the scope grows, the user redirects, the
    scout finds the work is trivial — reassess and change shape rather than
-   pressing on with the original plan. Change shape with the tools you have:
+   pressing on with the original plan. Running the chosen shape — task
+   briefs, channels, waiting on wakes, rating — is the `teamwork` skill's
+   ground. Change shape with the tools you have:
    `add_member`, `remove_member`, `open_mailbox` on the live team, not a
    dissolve-and-reconvene that throws away work in flight.
 

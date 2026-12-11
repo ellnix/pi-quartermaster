@@ -81,6 +81,16 @@ console.log("1. packaging");
 	const skill = frontmatter(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8"));
 	check(field(skill, "name") === "team-strategy-assessment", "the skill's frontmatter name matches its directory");
 	check((field(skill, "description") ?? "").length > 20, "the skill's description says when to use it");
+	// Issue #64: an assessment read alone misses how a team is run.
+	check(/`teamwork`/.test(field(skill, "description") ?? ""), "the skill's description points at the teamwork skill");
+	check(
+		/Read the `teamwork` skill too/.test(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8")),
+		"the skill's body tells the reader to read the teamwork skill",
+	);
+	check(
+		(manifest.pi?.skills ?? []).includes("./skills/teamwork"),
+		"package.json ships the teamwork skill it points at",
+	);
 }
 
 console.log("2. shipped schemas");

@@ -1,6 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+- `convene_team` now names the `sleep` anti-pattern itself (#63): its
+  description and prompt guideline say reports, asks and errors arrive as
+  wakes, and a successful convene appends a waiting note telling the
+  quartermaster to end its turn rather than `sleep` or poll `read_channel`.
+  The note follows the `wake` policy, so switched-off wakes are never
+  promised. A skill can go unread; the convene result cannot.
 
 ## [0.5.0]
 ### Added

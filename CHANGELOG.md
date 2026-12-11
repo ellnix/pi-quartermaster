@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.6.0]
 ### Added
 - Ratings can be revised (#62). `rate_member` now answers with a rating id
   (`rt<n>`), and the new `revise_rating` tool takes that id, a corrected
@@ -11,8 +13,16 @@
   `team/ratings.jsonl`, so a rating stays revisable after its team is
   dissolved. The same bands apply; a revision is refused for an unknown id,
   without a note, or when the evidence store no longer holds the trial.
-  `scripts/smoke-ratings.ts` covers the engine path and `verify-math.ts`
-  the arithmetic.
+  A revision lands on all of the rating's dimensions or none, and is
+  rolled back if the ledger append after it fails.
+  Rating and revising are one locked read-modify-write across sessions
+  sharing the agent dir (an atomic `mkdir` lock with per-holder tokens,
+  stale locks broken by rename): the store is refreshed from disk before
+  every change, so one session can no longer save a stale copy over
+  another's evidence, and ids are never handed out twice. An unreadable
+  `evidence.json` is refused rather than overwritten.
+  `scripts/smoke-ratings.ts` covers the engine path, the lock, rollback and
+  a corrupt store; `verify-math.ts` the arithmetic.
 
 ### Changed
 - `convene_team` now names the `sleep` anti-pattern itself (#63): its

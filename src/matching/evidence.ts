@@ -77,6 +77,60 @@ export function loadEvidence(): EvidenceStore {
 	return store;
 }
 
+/**
+ * Replace a live store's contents with what is on disk, in place: the fleet
+ * holds the same Map, so it must be refilled, not reassigned. Another
+ * quartermaster session sharing the agent dir may have written since this
+ * one loaded; mutating a stale copy and saving it would erase that work.
+ */
+export function refreshEvidence(store: EvidenceStore): void {
+	const fresh = loadEvidence();
+	store.clear();
+	for (const [model, dims] of fresh) store.set(model, dims);
+}
+
+const LOCK_DIR = () => path.join(teamDir(), ".evidence.lock");
+const LOCK_WAIT_MS = 5000;
+const LOCK_STALE_MS = 30000;
+
+/**
+ * Run a read-modify-write of the evidence and the ratings ledger under a
+ * cross-process lock (an atomic mkdir), so two sessions sharing the agent dir
+ * cannot interleave: refresh, mutate, save and append happen as one step. A
+ * lock older than LOCK_STALE_MS belongs to a crashed session and is broken.
+ * Synchronous on purpose: every caller is a short file operation.
+ */
+export function withEvidenceLock<T>(fn: () => T): T {
+	fs.mkdirSync(teamDir(), { recursive: true });
+	const lock = LOCK_DIR();
+	const started = Date.now();
+	for (;;) {
+		try {
+			fs.mkdirSync(lock);
+			break;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+			try {
+				if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
+					fs.rmSync(lock, { recursive: true, force: true });
+					continue;
+				}
+			} catch {
+				continue; // released between our mkdir and stat
+			}
+			if (Date.now() - started > LOCK_WAIT_MS) {
+				throw new Error(`the evidence store is locked by another session (${lock}); nothing was recorded — try again`);
+			}
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+		}
+	}
+	try {
+		return fn();
+	} finally {
+		fs.rmSync(lock, { recursive: true, force: true });
+	}
+}
+
 export function saveEvidence(store: EvidenceStore): void {
 	const out: Record<string, Record<string, BetaCounts>> = {};
 	for (const [model, dims] of store) {
@@ -150,6 +204,13 @@ export function recordOutcome(
 	note?: string,
 	weight = 1,
 ): void {
+	addTrial(store, model, dimension, outcome, weight);
+	saveEvidence(store);
+	logEvidence([{ model, dimension, outcome, note: note ?? null }]);
+}
+
+/** Add one weighted trial in memory only; the caller saves. */
+export function addTrial(store: EvidenceStore, model: string, dimension: string, outcome: number, weight = 1): void {
 	let dims = store.get(model);
 	if (!dims) {
 		dims = new Map();
@@ -162,60 +223,66 @@ export function recordOutcome(
 	counts.a += clamped * weight;
 	counts.b += (1 - clamped) * weight;
 	dims.set(dimension, counts);
-	saveEvidence(store);
+}
 
+/** Provenance lines for evidence-log.jsonl. Never fails the caller. */
+export function logEvidence(entries: Array<Record<string, unknown>>): void {
 	try {
 		fs.mkdirSync(teamDir(), { recursive: true });
-		fs.appendFileSync(
-			EVIDENCE_LOG(),
-			JSON.stringify({ ts: Date.now(), model, dimension, outcome, note: note ?? null }) + "\n",
-		);
+		const ts = Date.now();
+		fs.appendFileSync(EVIDENCE_LOG(), entries.map((e) => JSON.stringify({ ts, ...e }) + "\n").join(""));
 	} catch {
 		// The log is provenance, not state: append failures must not fail the rating.
 	}
 }
 
 /**
- * Revise an outcome already recorded on a dimension: take the old trial out
- * and put the new one in. Exact, because counters only add: the old trial
- * added `previous*weight` to a and `(1-previous)*weight` to b, so the
+ * Revising an outcome already recorded on a dimension: take the old trial
+ * out and put the new one in. Exact, because counters only add: the old
+ * trial added `previous*weight` to a and `(1-previous)*weight` to b, so the
  * revision shifts `(outcome-previous)*weight` from b to a. The trial's mass
  * is unchanged — a revision corrects a verdict, it is not a second trial.
  *
- * Returns false, changing nothing, when the store holds no evidence on that
- * dimension (evidence.json was reset or edited since the rating): there is
- * no trial to correct. Counts are floored at the Beta(1,1) baseline for the
- * same reason — a store that no longer holds the trial must not go below
- * "unknown".
+ * The store keeps sums, not trials, so it cannot prove a trial is still in
+ * it; it can only rule it out. `shiftProblem` says why a shift is impossible:
+ * no evidence on that dimension at all, or counts too small to have ever
+ * held the trial being taken out (the store was reset or edited since the
+ * rating). It never floors a shift into place — that would hide exactly
+ * that corruption.
  */
-export function reviseOutcome(
+export function shiftProblem(
+	store: EvidenceStore,
+	model: string,
+	dimension: string,
+	previous: number,
+	weight: number,
+): string | undefined {
+	const counts = store.get(model)?.get(dimension);
+	if (!counts) return "no evidence on file";
+	const from = Math.max(0, Math.min(1, previous));
+	// The trial being revised contributed this much; the Beta(1,1) baseline
+	// sits under it. Less than that on file means the trial is not there.
+	const eps = 1e-9;
+	if (counts.a + eps < 1 + from * weight || counts.b + eps < 1 + (1 - from) * weight) {
+		return "the counts are too small to hold this rating's trial";
+	}
+	return undefined;
+}
+
+/** Apply a revision shift in memory only; check `shiftProblem` first, the caller saves. */
+export function shiftTrial(
 	store: EvidenceStore,
 	model: string,
 	dimension: string,
 	previous: number,
 	outcome: number,
-	note?: string,
 	weight = 1,
-): boolean {
+): void {
 	const counts = store.get(model)?.get(dimension);
-	if (!counts) return false;
-	const from = Math.max(0, Math.min(1, previous));
-	const to = Math.max(0, Math.min(1, outcome));
-	const shift = (to - from) * weight;
-	counts.a = Math.max(1, counts.a + shift);
-	counts.b = Math.max(1, counts.b - shift);
-	saveEvidence(store);
-
-	try {
-		fs.mkdirSync(teamDir(), { recursive: true });
-		fs.appendFileSync(
-			EVIDENCE_LOG(),
-			JSON.stringify({ ts: Date.now(), model, dimension, revised: from, outcome: to, note: note ?? null }) + "\n",
-		);
-	} catch {
-		// Provenance only, as in recordOutcome.
-	}
-	return true;
+	if (!counts) throw new Error(`no evidence for ${model} on ${dimension}`);
+	const shift = (Math.max(0, Math.min(1, outcome)) - Math.max(0, Math.min(1, previous))) * weight;
+	counts.a += shift;
+	counts.b -= shift;
 }
 
 /** Marsaglia-Tsang gamma sampling; Beta via two gammas. */

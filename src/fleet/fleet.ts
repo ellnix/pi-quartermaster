@@ -196,12 +196,12 @@ export class Fleet {
 		return this.teamId !== undefined;
 	}
 
-	/** The team record path, when a team is convened. */
 	/** The live team's id; undefined before convene and after dissolve. */
 	get id(): string | undefined {
 		return this.teamId;
 	}
 
+	/** The team record path, when a team is convened. */
 	get record(): string | undefined {
 		return this.recordPath;
 	}

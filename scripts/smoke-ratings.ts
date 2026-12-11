@@ -11,9 +11,10 @@ process.env.PI_CODING_AGENT_DIR ??= "/tmp/qm-ratings-agent-dir";
 
 import * as fs from "node:fs";
 import * as os from "node:os";
+import * as path from "node:path";
 import { createEngine } from "../src/create-engine.ts";
 import { loadEvidence, recordOutcome } from "../src/matching/evidence.ts";
-import { appendRating, findRating } from "../src/matching/ratings.ts";
+import { appendRating, findRating, ratingsFile } from "../src/matching/ratings.ts";
 
 fs.rmSync(process.env.PI_CODING_AGENT_DIR, { recursive: true, force: true });
 
@@ -61,7 +62,7 @@ ok(
 	),
 	JSON.stringify({ before, after }),
 );
-ok("the ledger replays to the revised outcome", findRating(rating.id)?.outcome === 0.2 && findRating(rating.id)?.original === 0.5);
+ok("the ledger replays to the revised outcome", findRating(rating.id).rating?.outcome === 0.2 && findRating(rating.id).rating?.original === 0.5);
 
 const again = await engine.reviseRating({ rating: rating.id, outcome: 0.2, note: "same verdict" });
 ok("revising to the standing outcome is a no-op", again.ok && /nothing to revise/.test(again.message) && JSON.stringify(counts()) === JSON.stringify(after));
@@ -79,7 +80,51 @@ ok(
 const orphan = appendRating({ ts: Date.now(), member: "ghost", model: "p/gone", dimensions: [{ dimension: "code", weight: 1 }], outcome: 0.5 });
 const lost = await engine.reviseRating({ rating: orphan.id, outcome: 0.1, note: "late review" });
 ok("a rating whose evidence is gone is refused", !lost.ok && /no longer holds/.test(lost.message), lost.message);
-ok("and the refused revision is not on the ledger", findRating(orphan.id)?.revisions.length === 0);
+ok("and the refused revision is not on the ledger", findRating(orphan.id).rating?.revisions.length === 0);
+
+// Another session rates after this engine loaded: the revision must see it,
+// not report it missing, and must not save a stale copy over it.
+{
+	const other = loadEvidence();
+	recordOutcome(other, "p/elsewhere", "code", 0.7, "rated by another session", 1);
+	const foreign = appendRating({ ts: Date.now(), member: "scout", model: "p/elsewhere", dimensions: [{ dimension: "code", weight: 1 }], outcome: 0.7 });
+	const late = await engine.reviseRating({ rating: foreign.id, outcome: 0.4, note: "its map missed a module" });
+	const store = loadEvidence();
+	ok("a rating given by another session after load is revisable", late.ok, late.message);
+	ok(
+		"and the revision keeps that session's evidence and this one's",
+		Math.abs((store.get("p/elsewhere")?.get("code")?.a ?? 0) - 1.4) < 1e-9 && store.has("p/builder"),
+		JSON.stringify([...store.keys()]),
+	);
+}
+
+// The lock: a live lock held by someone else refuses after the wait and
+// changes nothing; a stale one (a crashed session) is broken.
+{
+	const lock = path.join(process.env.PI_CODING_AGENT_DIR!, "team", ".evidence.lock");
+	const before = JSON.stringify(counts());
+	fs.mkdirSync(lock);
+	const blocked = await engine.reviseRating({ rating: rating.id, outcome: 0.3, note: "while locked" });
+	ok("a held lock refuses the revision", !blocked.ok && /locked/.test(blocked.message), blocked.message);
+	ok("and nothing moved", JSON.stringify(counts()) === before && findRating(rating.id).rating?.outcome === 0.45);
+	const old = new Date(Date.now() - 60_000);
+	fs.utimesSync(lock, old, old);
+	const broken = await engine.reviseRating({ rating: rating.id, outcome: 0.3, note: "after a crash" });
+	ok("a stale lock is broken and the revision lands", broken.ok && !fs.existsSync(lock), broken.message);
+}
+
+// A ledger append that fails after the evidence moved is rolled back: the
+// ledger and the store never disagree, so a retry cannot shift twice.
+if (process.getuid?.() !== 0) {
+	const before = JSON.stringify(counts());
+	fs.chmodSync(ratingsFile(), 0o444);
+	const failed = await engine.reviseRating({ rating: rating.id, outcome: 0.6, note: "ledger is read-only" });
+	fs.chmodSync(ratingsFile(), 0o644);
+	ok("a failed ledger append reports the failure", !failed.ok, failed.message);
+	ok("and the evidence shift is undone", JSON.stringify(counts()) === before, JSON.stringify({ before: JSON.parse(before), after: counts() }));
+	const retry = await engine.reviseRating({ rating: rating.id, outcome: 0.6, note: "retry" });
+	ok("a retry then lands once", retry.ok && /0\.3 .*→ 0\.6/.test(retry.message), retry.message);
+}
 
 if (failures > 0) {
 	console.error(`\n${failures} rating assertion(s) failed`);

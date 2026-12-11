@@ -32,8 +32,18 @@ import type {
 import { WorktreeManager, worktreesReport } from "./fleet/worktrees.ts";
 import { composeEngine } from "./compose-engine.ts";
 import { loadConfig, type QuartermasterConfig } from "./config/index.ts";
-import { loadEvidence, recordOutcome, reviseOutcome, type EvidenceStore } from "./matching/evidence.ts";
-import { appendRating, appendRevision, findRating } from "./matching/ratings.ts";
+import {
+	addTrial,
+	loadEvidence,
+	logEvidence,
+	refreshEvidence,
+	saveEvidence,
+	shiftProblem,
+	shiftTrial,
+	withEvidenceLock,
+	type EvidenceStore,
+} from "./matching/evidence.ts";
+import { appendRating, appendRevision, findRating, type RatingEntry } from "./matching/ratings.ts";
 import { loadOverrides, setCostOverride, setScoreOverride, type Overrides } from "./matching/overrides.ts";
 import { outcomeBand, ratingProblem } from "./matching/rating.ts";
 import { Fleet } from "./fleet/fleet.ts";
@@ -249,28 +259,46 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			if (problem) {
 				return { ok: false, message: `${input.member} was not rated: ${problem}` };
 			}
-			// The ledger entry first: it is what makes the rating revisable, and
-			// its id is part of the answer.
-			const rating = appendRating({
-				ts: Date.now(),
-				team: fleet.id,
-				member: input.member,
-				model: resolution.modelId,
-				dimensions: resolution.dimensions,
-				outcome,
-				note: input.note,
-			});
-			for (const { dimension, weight } of resolution.dimensions) {
-				recordOutcome(state.evidence, resolution.modelId, dimension, outcome, input.note, weight);
+			// One locked read-modify-write: refresh from disk (another session may
+			// have written since this engine loaded), add the trials, save once,
+			// then put the rating on the ledger. Evidence first: a rating whose
+			// trials never landed must not get an id that revise_rating would
+			// later subtract from nothing.
+			const dims = resolution.dimensions;
+			const modelId = resolution.modelId;
+			let rating: RatingEntry | undefined;
+			let ledgerError: string | undefined;
+			try {
+				withEvidenceLock(() => {
+					refreshEvidence(state.evidence);
+					for (const { dimension, weight } of dims) addTrial(state.evidence, modelId, dimension, outcome, weight);
+					try {
+						saveEvidence(state.evidence);
+					} catch (err) {
+						refreshEvidence(state.evidence); // drop the unsaved trials
+						throw err;
+					}
+					logEvidence(dims.map(({ dimension }) => ({ model: modelId, dimension, outcome, note: input.note ?? null })));
+					try {
+						rating = appendRating({ ts: Date.now(), team: fleet.id, member: input.member, model: modelId, dimensions: dims, outcome, note: input.note });
+					} catch (err) {
+						ledgerError = (err as Error).message;
+					}
+				});
+			} catch (err) {
+				return { ok: false, message: `${input.member} was not rated: ${(err as Error).message}` };
+			}
+			const warnings: string[] = [];
+			if (!rating) warnings.push(`the rating landed in the evidence but not on the ratings ledger (${ledgerError}), so it has no id and cannot be revised`);
+			// An outage is not a model quality signal. Still ratable — the
+			// quartermaster may know the failure was the model's — but not silently.
+			if (resolution.state === "error") {
+				warnings.push(`${input.member}'s last run stopped on an error — infrastructure failures are not model quality; rate only what the model did`);
 			}
 			return {
 				ok: true,
-				message: `rating ${rating.id}: rated ${input.member} = ${outcome} (${outcomeBand(outcome).name})${input.note ? ` — ${input.note}` : ""}; evidence updated on ${resolution.modelId} for ${resolution.dimensions.map((d) => d.dimension).join(", ")}`,
-				// An outage is not a model quality signal. Still ratable — the
-				// quartermaster may know the failure was the model's — but not silently.
-				...(resolution.state === "error"
-					? { warnings: [`${input.member}'s last run stopped on an error — infrastructure failures are not model quality; rate only what the model did`] }
-					: {}),
+				message: `${rating ? `rating ${rating.id}: ` : ""}rated ${input.member} = ${outcome} (${outcomeBand(outcome).name})${input.note ? ` — ${input.note}` : ""}; evidence updated on ${modelId} for ${dims.map((d) => d.dimension).join(", ")}`,
+				...(warnings.length ? { warnings } : {}),
 			};
 		},
 
@@ -278,10 +306,6 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		// changes a verdict may come sessions after the team was dissolved.
 		reviseRating: async (input: ReviseRatingInput): Promise<Ack> => {
 			const id = (input.rating ?? "").trim();
-			const rating = findRating(id);
-			if (!rating) {
-				return { ok: false, message: `no rating "${id}" on record — use the id rate_member returned (rt<n>)` };
-			}
 			if (!input.note?.trim()) {
 				return { ok: false, message: `${id} was not revised: say in \`note\` what the later review found` };
 			}
@@ -290,29 +314,59 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			if (problem) {
 				return { ok: false, message: `${id} was not revised: ${problem}` };
 			}
-			const who = `${rating.member} on ${rating.model}`;
-			if (outcome === rating.outcome) {
-				return { ok: true, message: `${id} already stands at ${outcome} (${who}) — nothing to revise` };
+			type Result = { ok: true; previous: number; who: string; dims: string[] } | { ok: false; message: string };
+			let result: Result;
+			try {
+				// The ledger is read under the lock too: the standing outcome is
+				// whatever the last revision, from any session, left.
+				result = withEvidenceLock((): Result => {
+					const found = findRating(id);
+					if (!found.rating) return { ok: false, message: found.problem! };
+					const rating = found.rating;
+					const who = `${rating.member} on ${rating.model}`;
+					const dims = rating.dimensions.map((d) => d.dimension);
+					if (outcome === rating.outcome) return { ok: true, previous: rating.outcome, who, dims: [] };
+					refreshEvidence(state.evidence);
+					// All or nothing: a revision applied to some dimensions but
+					// recorded for all would leave the ledger lying about the rest.
+					const blocked = rating.dimensions
+						.map(({ dimension, weight }) => ({ dimension, why: shiftProblem(state.evidence, rating.model, dimension, rating.outcome, weight) }))
+						.filter((b) => b.why);
+					if (blocked.length) {
+						return {
+							ok: false,
+							message: `${id} was not revised: the evidence store no longer holds this rating's trial for ${rating.model} (${blocked.map((b) => `${b.dimension}: ${b.why}`).join("; ")}) — it was reset or edited since the rating, so there is nothing to correct`,
+						};
+					}
+					for (const { dimension, weight } of rating.dimensions) shiftTrial(state.evidence, rating.model, dimension, rating.outcome, outcome, weight);
+					try {
+						saveEvidence(state.evidence);
+					} catch (err) {
+						refreshEvidence(state.evidence);
+						throw err;
+					}
+					try {
+						appendRevision({ id: rating.id, ts: Date.now(), previous: rating.outcome, outcome, note: input.note });
+					} catch (err) {
+						// The ledger must not say the old outcome while the evidence
+						// holds the new one: a retry would shift twice. Undo.
+						for (const { dimension, weight } of rating.dimensions) shiftTrial(state.evidence, rating.model, dimension, outcome, rating.outcome, weight);
+						saveEvidence(state.evidence);
+						throw err;
+					}
+					logEvidence(rating.dimensions.map(({ dimension }) => ({ model: rating.model, dimension, rating: rating.id, revised: rating.outcome, outcome, note: input.note })));
+					return { ok: true, previous: rating.outcome, who, dims };
+				});
+			} catch (err) {
+				return { ok: false, message: `${id} was not revised: ${(err as Error).message}` };
 			}
-			const missing: string[] = [];
-			for (const { dimension, weight } of rating.dimensions) {
-				if (!reviseOutcome(state.evidence, rating.model, dimension, rating.outcome, outcome, input.note, weight)) {
-					missing.push(dimension);
-				}
+			if (!result.ok) return { ok: false, message: result.message };
+			if (result.dims.length === 0) {
+				return { ok: true, message: `${id} already stands at ${outcome} (${result.who}) — nothing to revise` };
 			}
-			if (missing.length === rating.dimensions.length) {
-				return {
-					ok: false,
-					message: `${id} was not revised: the evidence store no longer holds ${rating.model} on ${missing.join(", ")} (reset or edited since the rating), so there is no trial to correct`,
-				};
-			}
-			appendRevision({ id: rating.id, ts: Date.now(), previous: rating.outcome, outcome, note: input.note });
 			return {
 				ok: true,
-				message: `revised ${id}: ${who} ${rating.outcome} (${outcomeBand(rating.outcome).name}) → ${outcome} (${outcomeBand(outcome).name}) — ${input.note}; evidence corrected on ${rating.dimensions.map((d) => d.dimension).filter((d) => !missing.includes(d)).join(", ")}`,
-				...(missing.length
-					? { warnings: [`no evidence left on ${missing.join(", ")} — those dimensions were not changed`] }
-					: {}),
+				message: `revised ${id}: ${result.who} ${result.previous} (${outcomeBand(result.previous).name}) → ${outcome} (${outcomeBand(outcome).name}) — ${input.note}; evidence corrected on ${result.dims.join(", ")}`,
 			};
 		},
 

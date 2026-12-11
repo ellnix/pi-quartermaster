@@ -14,7 +14,10 @@
  *
  * Append-only JSONL under the team dir. A rating's current outcome is the
  * replay: the `rating` entry, then each `revision` of the same id in order.
- * Machine-owned, like evidence.json.
+ * Machine-owned, like evidence.json. Writers hold `withEvidenceLock`, so ids
+ * are allocated and appended as one step across sessions; a duplicate id
+ * that got in anyway (a hand edit, a pre-lock write) is ambiguous and is
+ * refused rather than resolved to whichever line came first.
  */
 
 import * as path from "node:path";
@@ -54,8 +57,9 @@ type LedgerEntry = RatingEntry | RevisionEntry;
 
 /** A rating with its revisions folded in: what the evidence currently holds. */
 export interface CurrentRating extends RatingEntry {
-	/** The outcome first given. */
+	/** The outcome and note first given; `outcome`/`note` are the standing ones. */
 	original: number;
+	originalNote?: string;
 	revisions: RevisionEntry[];
 }
 
@@ -73,9 +77,9 @@ function idNumber(id: string): number {
 }
 
 /**
- * Record a rating and return it with its new id. Numbered from the highest id
- * on file rather than a line count, so a torn or skipped line never reissues
- * an id.
+ * Record a rating and return it with its new id: one past the highest id on
+ * file. Call under `withEvidenceLock`, which makes read-then-append atomic
+ * across sessions.
  */
 export function appendRating(entry: Omit<RatingEntry, "type" | "id">): RatingEntry {
 	const highest = readLedger().reduce((max, e) => (e.type === "rating" ? Math.max(max, idNumber(e.id)) : max), 0);
@@ -90,13 +94,18 @@ export function appendRevision(entry: Omit<RevisionEntry, "type">): RevisionEntr
 	return revision;
 }
 
-/** Every rating with its revisions applied, in the order they were given. */
-export function currentRatings(): CurrentRating[] {
+/**
+ * Every rating with its revisions applied, in the order they were given.
+ * Ids that appear on more than one rating line are returned in `ambiguous`
+ * and left out of `ratings`.
+ */
+export function replayRatings(): { ratings: CurrentRating[]; ambiguous: Set<string> } {
 	const byId = new Map<string, CurrentRating>();
+	const ambiguous = new Set<string>();
 	for (const entry of readLedger()) {
 		if (entry.type === "rating") {
-			if (byId.has(entry.id)) continue; // ids are unique; a duplicate line is noise
-			byId.set(entry.id, { ...entry, original: entry.outcome, revisions: [] });
+			if (byId.has(entry.id)) ambiguous.add(entry.id);
+			else byId.set(entry.id, { ...entry, original: entry.outcome, originalNote: entry.note, revisions: [] });
 			continue;
 		}
 		const rating = byId.get(entry.id);
@@ -105,9 +114,21 @@ export function currentRatings(): CurrentRating[] {
 		rating.outcome = entry.outcome;
 		rating.note = entry.note;
 	}
-	return [...byId.values()];
+	for (const id of ambiguous) byId.delete(id);
+	return { ratings: [...byId.values()], ambiguous };
 }
 
-export function findRating(id: string): CurrentRating | undefined {
-	return currentRatings().find((r) => r.id === id.trim());
+export function currentRatings(): CurrentRating[] {
+	return replayRatings().ratings;
+}
+
+/** A rating by id, or why it cannot be had. */
+export function findRating(id: string): { rating?: CurrentRating; problem?: string } {
+	const wanted = id.trim();
+	const { ratings, ambiguous } = replayRatings();
+	if (ambiguous.has(wanted)) {
+		return { problem: `rating "${wanted}" is on the ledger more than once, so it cannot be revised safely — fix ${ratingsFile()} by hand` };
+	}
+	const rating = ratings.find((r) => r.id === wanted);
+	return rating ? { rating } : { problem: `no rating "${wanted}" on record — use the id rate_member returned (rt<n>)` };
 }

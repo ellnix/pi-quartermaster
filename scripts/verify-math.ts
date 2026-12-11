@@ -13,7 +13,8 @@ process.env.PI_CODING_AGENT_DIR ??= "/tmp/qm-math-agent-dir";
 
 import * as fs from "node:fs";
 import { DEFAULT_MATCHING } from "../src/config/authority.ts";
-import { evidenceMean, evidenceSample, loadEvidence, recordOutcome } from "../src/matching/evidence.ts";
+import { evidenceMean, evidenceSample, loadEvidence, recordOutcome, reviseOutcome } from "../src/matching/evidence.ts";
+import { appendRating, appendRevision, currentRatings, findRating, ratingsFile } from "../src/matching/ratings.ts";
 import { costPenalty } from "../src/matching/matcher.ts";
 import { bandRange, outcomeBand, ratingProblem } from "../src/matching/rating.ts";
 
@@ -219,6 +220,45 @@ truth("below 0.8 needs no note", ratingProblem(0.79) === undefined);
 truth("0.8 without a note is refused", ratingProblem(0.8) !== undefined && ratingProblem(0.8, "   ") !== undefined);
 truth("0.8 with a note is recorded", ratingProblem(0.8, "caught the settle-window race") === undefined);
 truth("NaN is refused, never banded", ratingProblem(NaN) !== undefined && ratingProblem(NaN, "a note") !== undefined);
+
+// --- Revisions (#62): a revised rating leaves the store exactly as if the
+// new outcome had been given in the first place.
+{
+	const rated = new Map() as ReturnType<typeof loadEvidence>;
+	const direct = new Map() as ReturnType<typeof loadEvidence>;
+	for (const st of [rated, direct]) recordOutcome(st, "rev/model", "dim", 0.9, undefined, 0.8);
+	recordOutcome(rated, "rev/model", "dim", 0.5, "later wrong", 0.6);
+	recordOutcome(direct, "rev/model", "dim", 0.2, undefined, 0.6);
+	truth("revising returns true when the trial is on file", reviseOutcome(rated, "rev/model", "dim", 0.5, 0.2, "review found a bug", 0.6));
+	const r = rated.get("rev/model")!.get("dim")!;
+	const d = direct.get("rev/model")!.get("dim")!;
+	check("a revised trial equals the corrected trial given directly (a)", r.a, d.a, 1e-9);
+	check("a revised trial equals the corrected trial given directly (b)", r.b, d.b, 1e-9);
+	check("a revision adds no trial mass", r.a + r.b, 2 + 0.8 + 0.6, 1e-9);
+	truth("revising evidence that is not on file changes nothing", !reviseOutcome(rated, "rev/model", "other", 0.5, 0.2) && !rated.get("rev/model")!.has("other"));
+	const reset = new Map([["rev/model", new Map([["dim", { a: 1, b: 1 }]])]]);
+	reviseOutcome(reset, "rev/model", "dim", 0.0, 1.0);
+	const floored = reset.get("rev/model")!.get("dim")!;
+	truth("a revision never takes the counts below the Beta(1,1) baseline", floored.a >= 1 && floored.b >= 1);
+}
+
+// --- The ratings ledger: ids, revisions replayed, ids never reissued.
+{
+	const first = appendRating({ ts: 1, member: "builder", model: "p/m", dimensions: [{ dimension: "dim", weight: 1 }], outcome: 0.5 });
+	const second = appendRating({ ts: 2, member: "reviewer", model: "p/r", dimensions: [{ dimension: "dim", weight: 1 }], outcome: 0.6 });
+	truth("ratings are numbered rt1, rt2", first.id === "rt1" && second.id === "rt2");
+	appendRevision({ id: "rt1", ts: 3, previous: 0.5, outcome: 0.3, note: "shipped a regression" });
+	appendRevision({ id: "rt1", ts: 4, previous: 0.3, outcome: 0.35, note: "partly the spec's fault" });
+	appendRevision({ id: "rt99", ts: 5, previous: 0, outcome: 1, note: "nothing to revise" });
+	const rt1 = findRating("rt1");
+	truth(
+		"a rating replays to its latest revision, keeping the original",
+		rt1?.outcome === 0.35 && rt1.original === 0.5 && rt1.revisions.length === 2 && rt1.note === "partly the spec's fault",
+	);
+	truth("a revision of an unknown id replays as nothing", findRating("rt99") === undefined && currentRatings().length === 2);
+	fs.appendFileSync(ratingsFile(), '{"type":"rating","id":"rt3","torn');
+	truth("a torn line never reissues an id", appendRating({ ts: 6, member: "x", model: "p/x", dimensions: [], outcome: 0.5 }).id === "rt3");
+}
 
 if (failures > 0) {
 	console.error(`\n${failures} assertion(s) failed`);

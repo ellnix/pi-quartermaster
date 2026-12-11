@@ -20,6 +20,7 @@ import type {
 	PendingAsk,
 	QuartermasterEngine,
 	RateInput,
+	ReviseRatingInput,
 	ReadChannelInput,
 	ReadChannelResult,
 	ResolveAskInput,
@@ -31,7 +32,8 @@ import type {
 import { WorktreeManager, worktreesReport } from "./fleet/worktrees.ts";
 import { composeEngine } from "./compose-engine.ts";
 import { loadConfig, type QuartermasterConfig } from "./config/index.ts";
-import { loadEvidence, recordOutcome, type EvidenceStore } from "./matching/evidence.ts";
+import { loadEvidence, recordOutcome, reviseOutcome, type EvidenceStore } from "./matching/evidence.ts";
+import { appendRating, appendRevision, findRating } from "./matching/ratings.ts";
 import { loadOverrides, setCostOverride, setScoreOverride, type Overrides } from "./matching/overrides.ts";
 import { outcomeBand, ratingProblem } from "./matching/rating.ts";
 import { Fleet } from "./fleet/fleet.ts";
@@ -247,16 +249,69 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			if (problem) {
 				return { ok: false, message: `${input.member} was not rated: ${problem}` };
 			}
+			// The ledger entry first: it is what makes the rating revisable, and
+			// its id is part of the answer.
+			const rating = appendRating({
+				ts: Date.now(),
+				team: fleet.id,
+				member: input.member,
+				model: resolution.modelId,
+				dimensions: resolution.dimensions,
+				outcome,
+				note: input.note,
+			});
 			for (const { dimension, weight } of resolution.dimensions) {
 				recordOutcome(state.evidence, resolution.modelId, dimension, outcome, input.note, weight);
 			}
 			return {
 				ok: true,
-				message: `rated ${input.member} = ${outcome} (${outcomeBand(outcome).name})${input.note ? ` — ${input.note}` : ""}; evidence updated on ${resolution.modelId} for ${resolution.dimensions.map((d) => d.dimension).join(", ")}`,
+				message: `rating ${rating.id}: rated ${input.member} = ${outcome} (${outcomeBand(outcome).name})${input.note ? ` — ${input.note}` : ""}; evidence updated on ${resolution.modelId} for ${resolution.dimensions.map((d) => d.dimension).join(", ")}`,
 				// An outage is not a model quality signal. Still ratable — the
 				// quartermaster may know the failure was the model's — but not silently.
 				...(resolution.state === "error"
 					? { warnings: [`${input.member}'s last run stopped on an error — infrastructure failures are not model quality; rate only what the model did`] }
+					: {}),
+			};
+		},
+
+		// No convened team needed: the ledger is global, and the review that
+		// changes a verdict may come sessions after the team was dissolved.
+		reviseRating: async (input: ReviseRatingInput): Promise<Ack> => {
+			const id = (input.rating ?? "").trim();
+			const rating = findRating(id);
+			if (!rating) {
+				return { ok: false, message: `no rating "${id}" on record — use the id rate_member returned (rt<n>)` };
+			}
+			if (!input.note?.trim()) {
+				return { ok: false, message: `${id} was not revised: say in \`note\` what the later review found` };
+			}
+			const outcome = clamp01(input.outcome);
+			const problem = ratingProblem(outcome, input.note);
+			if (problem) {
+				return { ok: false, message: `${id} was not revised: ${problem}` };
+			}
+			const who = `${rating.member} on ${rating.model}`;
+			if (outcome === rating.outcome) {
+				return { ok: true, message: `${id} already stands at ${outcome} (${who}) — nothing to revise` };
+			}
+			const missing: string[] = [];
+			for (const { dimension, weight } of rating.dimensions) {
+				if (!reviseOutcome(state.evidence, rating.model, dimension, rating.outcome, outcome, input.note, weight)) {
+					missing.push(dimension);
+				}
+			}
+			if (missing.length === rating.dimensions.length) {
+				return {
+					ok: false,
+					message: `${id} was not revised: the evidence store no longer holds ${rating.model} on ${missing.join(", ")} (reset or edited since the rating), so there is no trial to correct`,
+				};
+			}
+			appendRevision({ id: rating.id, ts: Date.now(), previous: rating.outcome, outcome, note: input.note });
+			return {
+				ok: true,
+				message: `revised ${id}: ${who} ${rating.outcome} (${outcomeBand(rating.outcome).name}) → ${outcome} (${outcomeBand(outcome).name}) — ${input.note}; evidence corrected on ${rating.dimensions.map((d) => d.dimension).filter((d) => !missing.includes(d)).join(", ")}`,
+				...(missing.length
+					? { warnings: [`no evidence left on ${missing.join(", ")} — those dimensions were not changed`] }
 					: {}),
 			};
 		},

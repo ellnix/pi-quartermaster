@@ -413,6 +413,14 @@ evidence stops separating them, and the draw stops improving.
 - **The note is the record.** One clause that says what happened; "good"
   tells you nothing when you reread the record next month.
 
+**Revise, don't re-rate.** `rate_member` answers with a rating id
+(`rt<n>`). When a later review changes your verdict — the reviewer
+finds the bug the builder shipped, or the fix you doubted holds up —
+`revise_rating` that id with the corrected outcome and a note saying
+what the review found. It swaps the old outcome for the new one in the
+evidence; a second `rate_member` on the same work would count it twice.
+Revisions work after the team is dissolved.
+
 When the user says a reviewer was bad, that is a rating; when they say
 their subscription changed, that is `set_cost`.
 

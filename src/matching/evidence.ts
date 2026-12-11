@@ -175,6 +175,49 @@ export function recordOutcome(
 	}
 }
 
+/**
+ * Revise an outcome already recorded on a dimension: take the old trial out
+ * and put the new one in. Exact, because counters only add: the old trial
+ * added `previous*weight` to a and `(1-previous)*weight` to b, so the
+ * revision shifts `(outcome-previous)*weight` from b to a. The trial's mass
+ * is unchanged — a revision corrects a verdict, it is not a second trial.
+ *
+ * Returns false, changing nothing, when the store holds no evidence on that
+ * dimension (evidence.json was reset or edited since the rating): there is
+ * no trial to correct. Counts are floored at the Beta(1,1) baseline for the
+ * same reason — a store that no longer holds the trial must not go below
+ * "unknown".
+ */
+export function reviseOutcome(
+	store: EvidenceStore,
+	model: string,
+	dimension: string,
+	previous: number,
+	outcome: number,
+	note?: string,
+	weight = 1,
+): boolean {
+	const counts = store.get(model)?.get(dimension);
+	if (!counts) return false;
+	const from = Math.max(0, Math.min(1, previous));
+	const to = Math.max(0, Math.min(1, outcome));
+	const shift = (to - from) * weight;
+	counts.a = Math.max(1, counts.a + shift);
+	counts.b = Math.max(1, counts.b - shift);
+	saveEvidence(store);
+
+	try {
+		fs.mkdirSync(teamDir(), { recursive: true });
+		fs.appendFileSync(
+			EVIDENCE_LOG(),
+			JSON.stringify({ ts: Date.now(), model, dimension, revised: from, outcome: to, note: note ?? null }) + "\n",
+		);
+	} catch {
+		// Provenance only, as in recordOutcome.
+	}
+	return true;
+}
+
 /** Marsaglia-Tsang gamma sampling; Beta via two gammas. */
 function sampleBeta(a: number, b: number): number {
 	const x = sampleGamma(a);

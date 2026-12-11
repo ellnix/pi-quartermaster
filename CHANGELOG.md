@@ -1,6 +1,19 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Ratings can be revised (#62). `rate_member` now answers with a rating id
+  (`rt<n>`), and the new `revise_rating` tool takes that id, a corrected
+  outcome and a required note. The old outcome comes out of the model's
+  evidence and the new one goes in on the same dimensions and weights, so
+  the store ends as if the corrected outcome had been given first: a
+  correction, not a second trial. Ratings live in a global ledger,
+  `team/ratings.jsonl`, so a rating stays revisable after its team is
+  dissolved. The same bands apply; a revision is refused for an unknown id,
+  without a note, or when the evidence store no longer holds the trial.
+  `scripts/smoke-ratings.ts` covers the engine path and `verify-math.ts`
+  the arithmetic.
+
 ### Changed
 - `convene_team` now names the `sleep` anti-pattern itself (#63): its
   description and prompt guideline say reports, asks and errors arrive as

@@ -18,6 +18,7 @@ export function composeEngine(parts: Partial<QuartermasterEngine>): Quartermaste
 		memberTasks: parts.memberTasks ?? ((input) => fallback.memberTasks(input)),
 		readChannel: parts.readChannel ?? ((input) => fallback.readChannel(input)),
 		rate: parts.rate ?? ((input) => fallback.rate(input)),
+		reviseRating: parts.reviseRating ?? ((input) => fallback.reviseRating(input)),
 		message: parts.message ?? ((input) => fallback.message(input)),
 		setCost: parts.setCost ?? ((input) => fallback.setCost(input)),
 		setOverride: parts.setOverride ?? ((input) => fallback.setOverride(input)),

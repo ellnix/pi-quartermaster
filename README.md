@@ -60,7 +60,8 @@ surface:
 | `worktrees` | list or prune the git worktrees members work in |
 | `read_channel` | mailbox traffic or reports, on demand — plain JSONL, analyze freely |
 | `message_member` | quartermaster-to-member guidance; `steer` interrupts mid-run |
-| `rate_member` | outcome rating by member → weighted evidence (rate at return-time, in bands; 0.8+ needs a note) |
+| `rate_member` | outcome rating by member → weighted evidence (rate at return-time, in bands; 0.8+ needs a note); answers with a rating id |
+| `revise_rating` | correct an earlier rating by id when a later review changes the verdict: the old outcome comes out of the evidence, the new one goes in |
 | `set_cost` / `set_override` | durable facts with provenance |
 | `pending_asks` / `resolve_ask` | permission asks; escalate-only needs the user's words |
 | `dissolve_team` | collect, dispose, keep the record |
@@ -131,6 +132,7 @@ npx tsx scripts/smoke-tasks.ts            # crewman task lists + get_member_task
 npx tsx scripts/smoke-schemas.ts          # team schema listing + frontmatter check
 npx tsx scripts/smoke-matcher.ts          # draw distribution check
 npx tsx scripts/smoke-wake.ts             # wake digest + debounce check
+npx tsx scripts/smoke-ratings.ts          # rating ids + revise_rating check
 npx tsx scripts/smoke-steering.ts          # real-session steering delivery check (faux provider)
 node scripts/refresh-scores.cjs            # prior suggestions
 ```

@@ -29,6 +29,7 @@ const advertised = [
 	"get_member_tasks",
 	"read_channel",
 	"rate_member",
+	"revise_rating",
 	"set_cost",
 	"set_override",
 	"pending_asks",
@@ -82,6 +83,18 @@ const checks: Array<[string, boolean]> = [
 		!/reports/.test(waitingNote({ ...DEFAULT_WAKE, reports: "off" })) &&
 			/Wakes are off/.test(waitingNote({ ...DEFAULT_WAKE, reports: "off", asks: "off", errors: "off" })) &&
 			waitingNote(null) === "",
+	],
+	[
+		"rate_member says its answer carries a revisable id (#62)",
+		/rt<n>/.test(tools.get("rate_member")?.description ?? "") && /revise_rating/.test(tools.get("rate_member")?.description ?? ""),
+	],
+	[
+		"revise_rating takes the id, an outcome and a required note",
+		(() => {
+			const p = tools.get("revise_rating")?.parameters;
+			return p?.properties?.rating?.type === "string" && p?.properties?.outcome?.type === "number" &&
+				["rating", "outcome", "note"].every((k) => (p?.required ?? []).includes(k));
+		})(),
 	],
 	[
 		"the rating tool renders every band from the standard",

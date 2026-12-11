@@ -13,7 +13,8 @@ process.env.PI_CODING_AGENT_DIR ??= "/tmp/qm-math-agent-dir";
 
 import * as fs from "node:fs";
 import { DEFAULT_MATCHING } from "../src/config/authority.ts";
-import { evidenceMean, evidenceSample, loadEvidence, recordOutcome } from "../src/matching/evidence.ts";
+import { evidenceMean, evidenceSample, loadEvidence, recordOutcome, shiftProblem, shiftTrial } from "../src/matching/evidence.ts";
+import { appendRating, appendRevision, currentRatings, findRating, ratingsFile } from "../src/matching/ratings.ts";
 import { costPenalty } from "../src/matching/matcher.ts";
 import { bandRange, outcomeBand, ratingProblem } from "../src/matching/rating.ts";
 
@@ -219,6 +220,49 @@ truth("below 0.8 needs no note", ratingProblem(0.79) === undefined);
 truth("0.8 without a note is refused", ratingProblem(0.8) !== undefined && ratingProblem(0.8, "   ") !== undefined);
 truth("0.8 with a note is recorded", ratingProblem(0.8, "caught the settle-window race") === undefined);
 truth("NaN is refused, never banded", ratingProblem(NaN) !== undefined && ratingProblem(NaN, "a note") !== undefined);
+
+// --- Revisions (#62): a revised rating leaves the store exactly as if the
+// new outcome had been given in the first place.
+{
+	const rated = new Map() as ReturnType<typeof loadEvidence>;
+	const direct = new Map() as ReturnType<typeof loadEvidence>;
+	for (const st of [rated, direct]) recordOutcome(st, "rev/model", "dim", 0.9, undefined, 0.8);
+	recordOutcome(rated, "rev/model", "dim", 0.5, "later wrong", 0.6);
+	recordOutcome(direct, "rev/model", "dim", 0.2, undefined, 0.6);
+	truth("a trial on file can be shifted", shiftProblem(rated, "rev/model", "dim", 0.5, 0.6) === undefined);
+	shiftTrial(rated, "rev/model", "dim", 0.5, 0.2, 0.6);
+	const r = rated.get("rev/model")!.get("dim")!;
+	const d = direct.get("rev/model")!.get("dim")!;
+	check("a revised trial equals the corrected trial given directly (a)", r.a, d.a, 1e-9);
+	check("a revised trial equals the corrected trial given directly (b)", r.b, d.b, 1e-9);
+	check("a revision adds no trial mass", r.a + r.b, 2 + 0.8 + 0.6, 1e-9);
+	truth("no evidence on a dimension: the shift is refused", shiftProblem(rated, "rev/model", "other", 0.5, 1) !== undefined);
+	// A store reset and re-rated since: (1.1, 1.9) cannot hold a 0.9-outcome trial of weight 1.
+	const reset = new Map([["rev/model", new Map([["dim", { a: 1.1, b: 1.9 }]])]]);
+	truth("counts too small to hold the trial: the shift is refused, never floored", shiftProblem(reset, "rev/model", "dim", 0.9, 1) !== undefined);
+	truth("counts exactly holding the trial are accepted", shiftProblem(new Map([["m", new Map([["d", { a: 1.9, b: 1.1 }]])]]), "m", "d", 0.9, 1) === undefined);
+}
+
+// --- The ratings ledger: ids, revisions replayed, ids never reissued.
+{
+	const first = appendRating({ ts: 1, member: "builder", model: "p/m", dimensions: [{ dimension: "dim", weight: 1 }], outcome: 0.5 });
+	const second = appendRating({ ts: 2, member: "reviewer", model: "p/r", dimensions: [{ dimension: "dim", weight: 1 }], outcome: 0.6 });
+	truth("ratings are numbered rt1, rt2", first.id === "rt1" && second.id === "rt2");
+	appendRevision({ id: "rt1", ts: 3, previous: 0.5, outcome: 0.3, note: "shipped a regression" });
+	appendRevision({ id: "rt1", ts: 4, previous: 0.3, outcome: 0.35, note: "partly the spec's fault" });
+	appendRevision({ id: "rt99", ts: 5, previous: 0, outcome: 1, note: "nothing to revise" });
+	const rt1 = findRating("rt1").rating;
+	truth(
+		"a rating replays to its latest revision, keeping the original",
+		rt1?.outcome === 0.35 && rt1.original === 0.5 && rt1.revisions.length === 2 && rt1.note === "partly the spec's fault" && rt1.originalNote === undefined,
+	);
+	truth("a revision of an unknown id replays as nothing", findRating("rt99").rating === undefined && currentRatings().length === 2);
+	fs.appendFileSync(ratingsFile(), '{"type":"rating","id":"rt3","torn');
+	truth("a torn line never reissues an id", appendRating({ ts: 6, member: "x", model: "p/x", dimensions: [], outcome: 0.5 }).id === "rt3");
+	fs.appendFileSync(ratingsFile(), JSON.stringify({ type: "rating", id: "rt2", ts: 7, member: "dup", model: "p/d", dimensions: [], outcome: 0.1 }) + "\n");
+	const dup = findRating("rt2");
+	truth("a duplicated id is ambiguous and refused, not resolved to the first line", dup.rating === undefined && /more than once/.test(dup.problem ?? ""));
+}
 
 if (failures > 0) {
 	console.error(`\n${failures} assertion(s) failed`);

@@ -77,6 +77,116 @@ export function loadEvidence(): EvidenceStore {
 	return store;
 }
 
+/**
+ * Replace a live store's contents with what is on disk, in place: the fleet
+ * holds the same Map, so it must be refilled, not reassigned. Another
+ * quartermaster session sharing the agent dir may have written since this
+ * one loaded; mutating a stale copy and saving it would erase that work.
+ */
+export function refreshEvidence(store: EvidenceStore): void {
+	// Strict, unlike loadEvidence: a missing file is an empty store, but an
+	// unreadable one is refused. Refreshing to "fresh" and then saving one
+	// trial would overwrite every model's evidence with it.
+	let raw: string | undefined;
+	try {
+		raw = fs.readFileSync(EVIDENCE_FILE(), "utf8");
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+	}
+	if (raw !== undefined) {
+		try {
+			JSON.parse(raw);
+		} catch {
+			throw new Error(`${EVIDENCE_FILE()} is not valid JSON — fix or remove it by hand; nothing was recorded, so the evidence in it is not overwritten`);
+		}
+	}
+	const fresh = loadEvidence();
+	store.clear();
+	for (const [model, dims] of fresh) store.set(model, dims);
+}
+
+const LOCK_DIR = () => path.join(teamDir(), ".evidence.lock");
+const LOCK_WAIT_MS = 5000;
+const LOCK_STALE_MS = 30000;
+
+function lockToken(dir: string): string | undefined {
+	try {
+		return fs.readFileSync(path.join(dir, "owner"), "utf8");
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Run a read-modify-write of the evidence and the ratings ledger under a
+ * cross-process lock (an atomic mkdir), so two sessions sharing the agent dir
+ * cannot interleave: refresh, mutate, save and append happen as one step.
+ * Synchronous on purpose: every caller is a short file operation.
+ *
+ * Each holder writes a unique token into the lock. A lock older than
+ * LOCK_STALE_MS belongs to a crashed session and is broken by renaming it
+ * aside (atomic: one waiter wins) and checking the token it observed is the
+ * one it moved; a waiter that moved a fresher lock puts it back. Release
+ * removes the lock only while it still carries the holder's own token.
+ */
+export function withEvidenceLock<T>(fn: () => T): T {
+	fs.mkdirSync(teamDir(), { recursive: true });
+	const lock = LOCK_DIR();
+	const token = `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+	const started = Date.now();
+	for (;;) {
+		try {
+			fs.mkdirSync(lock);
+			try {
+				fs.writeFileSync(path.join(lock, "owner"), token);
+			} catch (err) {
+				fs.rmSync(lock, { recursive: true, force: true });
+				throw err;
+			}
+			break;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+			let stale = false;
+			let seen: string | undefined;
+			try {
+				stale = Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS;
+				seen = lockToken(lock);
+			} catch {
+				continue; // released between our mkdir and stat
+			}
+			if (stale) {
+				const aside = `${lock}.stale-${token}`;
+				try {
+					fs.renameSync(lock, aside);
+				} catch {
+					continue; // another waiter broke it first
+				}
+				if (lockToken(aside) !== seen) {
+					// We moved a lock someone took after we judged it stale: put it back.
+					try {
+						fs.renameSync(aside, lock);
+					} catch {
+						// A third holder is in; the moved lock's owner will find its
+						// token gone at release and leave the live lock alone.
+					}
+					continue;
+				}
+				fs.rmSync(aside, { recursive: true, force: true });
+				continue;
+			}
+			if (Date.now() - started > LOCK_WAIT_MS) {
+				throw new Error(`the evidence store is locked by another session (${lock}); nothing was recorded — try again`);
+			}
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+		}
+	}
+	try {
+		return fn();
+	} finally {
+		if (lockToken(lock) === token) fs.rmSync(lock, { recursive: true, force: true });
+	}
+}
+
 export function saveEvidence(store: EvidenceStore): void {
 	const out: Record<string, Record<string, BetaCounts>> = {};
 	for (const [model, dims] of store) {
@@ -150,6 +260,13 @@ export function recordOutcome(
 	note?: string,
 	weight = 1,
 ): void {
+	addTrial(store, model, dimension, outcome, weight);
+	saveEvidence(store);
+	logEvidence([{ model, dimension, outcome, note: note ?? null }]);
+}
+
+/** Add one weighted trial in memory only; the caller saves. */
+export function addTrial(store: EvidenceStore, model: string, dimension: string, outcome: number, weight = 1): void {
 	let dims = store.get(model);
 	if (!dims) {
 		dims = new Map();
@@ -162,17 +279,66 @@ export function recordOutcome(
 	counts.a += clamped * weight;
 	counts.b += (1 - clamped) * weight;
 	dims.set(dimension, counts);
-	saveEvidence(store);
+}
 
+/** Provenance lines for evidence-log.jsonl. Never fails the caller. */
+export function logEvidence(entries: Array<Record<string, unknown>>): void {
 	try {
 		fs.mkdirSync(teamDir(), { recursive: true });
-		fs.appendFileSync(
-			EVIDENCE_LOG(),
-			JSON.stringify({ ts: Date.now(), model, dimension, outcome, note: note ?? null }) + "\n",
-		);
+		const ts = Date.now();
+		fs.appendFileSync(EVIDENCE_LOG(), entries.map((e) => JSON.stringify({ ts, ...e }) + "\n").join(""));
 	} catch {
 		// The log is provenance, not state: append failures must not fail the rating.
 	}
+}
+
+/**
+ * Revising an outcome already recorded on a dimension: take the old trial
+ * out and put the new one in. Exact, because counters only add: the old
+ * trial added `previous*weight` to a and `(1-previous)*weight` to b, so the
+ * revision shifts `(outcome-previous)*weight` from b to a. The trial's mass
+ * is unchanged — a revision corrects a verdict, it is not a second trial.
+ *
+ * The store keeps sums, not trials, so it cannot prove a trial is still in
+ * it; it can only rule it out. `shiftProblem` says why a shift is impossible:
+ * no evidence on that dimension at all, or counts too small to have ever
+ * held the trial being taken out (the store was reset or edited since the
+ * rating). It never floors a shift into place — that would hide exactly
+ * that corruption.
+ */
+export function shiftProblem(
+	store: EvidenceStore,
+	model: string,
+	dimension: string,
+	previous: number,
+	weight: number,
+): string | undefined {
+	const counts = store.get(model)?.get(dimension);
+	if (!counts) return "no evidence on file";
+	const from = Math.max(0, Math.min(1, previous));
+	// The trial being revised contributed this much; the Beta(1,1) baseline
+	// sits under it. Less than that on file means the trial is not there.
+	const eps = 1e-9;
+	if (counts.a + eps < 1 + from * weight || counts.b + eps < 1 + (1 - from) * weight) {
+		return "the counts are too small to hold this rating's trial";
+	}
+	return undefined;
+}
+
+/** Apply a revision shift in memory only; check `shiftProblem` first, the caller saves. */
+export function shiftTrial(
+	store: EvidenceStore,
+	model: string,
+	dimension: string,
+	previous: number,
+	outcome: number,
+	weight = 1,
+): void {
+	const counts = store.get(model)?.get(dimension);
+	if (!counts) throw new Error(`no evidence for ${model} on ${dimension}`);
+	const shift = (Math.max(0, Math.min(1, outcome)) - Math.max(0, Math.min(1, previous))) * weight;
+	counts.a += shift;
+	counts.b -= shift;
 }
 
 /** Marsaglia-Tsang gamma sampling; Beta via two gammas. */

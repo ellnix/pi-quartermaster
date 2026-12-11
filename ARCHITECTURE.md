@@ -320,6 +320,24 @@ anthropic/claude-opus-4-8:
   One bad day moves a model a little; a pattern moves it a lot;
   temperature keeps drawing down-scored models occasionally — the
   recovery path for wrongly-down-scored models is built in.
+- **Ratings are revisable, not repeatable.** Every rating lands in a global
+  ledger (`team/ratings.jsonl`) under an id (`rt<n>`) with the model,
+  dimensions and weights it was applied with. `revise_rating` replays that
+  entry: the old outcome comes out of the counters and the new one goes in
+  — `(new − old)·weight` moved from b to a — so the store ends exactly as
+  if the corrected outcome had been given first, with no extra trial mass.
+  A later review that changes a verdict corrects the evidence instead of
+  piling a second trial on the same work. The ledger is global rather than
+  per team record because the review can come after the team dissolved;
+  a revision needs a note, and is refused when the evidence no longer
+  holds the trial (store reset or edited) — refused, never floored into
+  place, and on all of the rating's dimensions or none. Rating and
+  revising are one locked read-modify-write (`withEvidenceLock`, an atomic
+  `mkdir` lock under the team dir, broken when stale): refresh the store
+  from disk, change it, save once, append to the ledger. Sessions sharing
+  an agent dir cannot overwrite each other's evidence or reuse an id, and
+  a failed ledger append after a revision's save is rolled back, so the
+  ledger and the store never disagree.
 - **Facts are config-shaped.** `team set-cost` / `team set-override`
   write durable truths to `overrides.yaml` — machine-owned, with
   provenance comments ("5× cheaper subscription, 2026-11"). The human-owned
@@ -518,7 +536,8 @@ Quartermaster-facing (the interactive session):
 | `team list` | members, live status, their descriptions and recommended use, plus each member's task summary when it keeps a list |
 | `get-member-tasks` | one member's or the whole team's task lists in full: titles, statuses, created/updated times — the quartermaster's "last seen" signal |
 | `read-channel` / `digest` | inspect mailbox traffic and reports on demand; reports, engine errors and asks also arrive as debounced wake digests |
-| `rate` | outcome-shaped rating → evidence store, at return-time |
+| `rate` | outcome-shaped rating → evidence store, at return-time; answers with a rating id |
+| `revise-rating` | correct a rating by id: the old trial out of the evidence, the new one in |
 | `set-cost` / `set-override` | durable facts → models.yaml |
 | `dissolve` | end the session; collect reports; children exit |
 

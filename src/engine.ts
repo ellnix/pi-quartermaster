@@ -294,6 +294,15 @@ export interface RateInput {
 	note?: string;
 }
 
+export interface ReviseRatingInput {
+	/** The rating id rate_member returned (`rt<n>`). */
+	rating: string;
+	/** The corrected outcome, 0 to 1. */
+	outcome: number;
+	/** What the later review found. Required: a revision without a reason is noise. */
+	note: string;
+}
+
 export interface MessageInput {
 	/** Team member name. */
 	member: string;
@@ -370,6 +379,12 @@ export interface QuartermasterEngine {
 	memberTasks(input: GetMemberTasksInput): Promise<MemberTasksResult>;
 	readChannel(input: ReadChannelInput): Promise<ReadChannelResult>;
 	rate(input: RateInput): Promise<Ack>;
+	/**
+	 * Revise an earlier rating by its id: the old outcome comes out of the
+	 * evidence and the new one goes in. Needs no convened team — the review
+	 * that changes a verdict may come long after the team dissolved.
+	 */
+	reviseRating(input: ReviseRatingInput): Promise<Ack>;
 	message(input: MessageInput): Promise<Ack>;
 	setCost(input: SetCostInput): Promise<Ack>;
 	setOverride(input: SetOverrideInput): Promise<Ack>;
@@ -426,6 +441,10 @@ export class NotConfiguredEngine implements QuartermasterEngine {
 
 	async rate(input: RateInput): Promise<Ack> {
 		return this.ack(`rating arrives with the fleet: rate members once a team is convened (${input.member} = ${input.outcome})`);
+	}
+
+	async reviseRating(input: ReviseRatingInput): Promise<Ack> {
+		return this.ack(`revising ratings arrives with the fleet (${input.rating} = ${input.outcome})`);
 	}
 
 	async message(input: MessageInput): Promise<Ack> {

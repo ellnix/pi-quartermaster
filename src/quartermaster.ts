@@ -48,6 +48,7 @@ import {
 	type OpenMailboxInput,
 	type RemoveMemberInput,
 	type RateInput,
+	type ReviseRatingInput,
 	type TeamStatus,
 } from "./engine.ts";
 
@@ -432,7 +433,8 @@ export default function quartermaster(pi: ExtensionAPI): void {
 			"A member that never resolved a usable model, or whose agent names no spec " +
 			"dimensions, is refused rather than rated into nothing. One bad day moves a model a little; a " +
 			"pattern moves it a lot; down-scored models still draw occasionally — that " +
-			"is the recovery path.",
+			"is the recovery path. The answer carries the rating's id (rt<n>): keep it, because " +
+			"revise_rating takes it when a later review changes the verdict.",
 		promptGuidelines: [
 			"Rate each member at return-time; rate every member before dissolving.",
 			"Rate against the bands, not against the member's peers: a competent run that did only what it was told is around 0.5, and 0.8+ needs a note saying what it did beyond the task.",
@@ -443,6 +445,28 @@ export default function quartermaster(pi: ExtensionAPI): void {
 			note: Type.Optional(Type.String({ description: "Short reason, recorded with the rating." })),
 		}),
 		execute: async (_id, params: RateInput, _sig, _up, ctx) => ackText(await getEngine(ctx).rate(params)),
+	});
+
+	pi.registerTool({
+		name: "revise_rating",
+		label: "Revise rating",
+		description:
+			"Revise an earlier rate_member rating by its id (rt<n>, from the rating's answer), when a later " +
+			"review finds the member's work better or worse than it looked at return-time - a reviewer " +
+			"catches a bug the builder shipped, or a doubted fix turns out to be right. The old outcome " +
+			"comes out of the model's evidence and the new one goes in, on the same dimensions and " +
+			"weights: a correction, not a second rating, so never rate_member the same work twice. " +
+			"The same bands apply, and `note` is required: say what the later review found. Works " +
+			"after the team is dissolved.",
+		promptGuidelines: [
+			"When a later review changes your verdict on a member's work, revise_rating its rating id rather than rating the work again.",
+		],
+		parameters: Type.Object({
+			rating: Type.String({ description: "The rating id rate_member returned, e.g. rt12." }),
+			outcome: Type.Number({ minimum: 0, maximum: 1, description: "The corrected outcome, 0 to 1." }),
+			note: Type.String({ description: "What the later review found, recorded with the revision." }),
+		}),
+		execute: async (_id, params: ReviseRatingInput, _sig, _up, ctx) => ackText(await getEngine(ctx).reviseRating(params)),
 	});
 
 	pi.registerTool({

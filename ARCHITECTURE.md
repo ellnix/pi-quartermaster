@@ -65,7 +65,7 @@ and tracking numbers on reports and messages.
 
 ## Shape
 
-One pi package: extensions + a small library + three procedural skills.
+One pi package: extensions + a small library + four procedural skills.
 
 ```
 pi-quartermaster/
@@ -80,7 +80,8 @@ pi-quartermaster/
 │   ├── team-setup/     # procedural: first-run configuration
 │   ├── team-strategy-assessment/  # procedural: which team shape fits
 │   │   └── scripts/list_team_schemas.cjs
-│   └── teamwork/       # procedural: convening, routing, stewardship
+│   ├── teamwork/       # procedural: convening, routing, stewardship
+│   └── teamwork-human-agent/  # procedural: the user as a team member
 ├── schemas/            # shipped team shapes (best practices, not defaults)
 ├── scripts/
 │   └── refresh-scores.cjs   # pull leaderboards → models.yaml suggestions
@@ -582,6 +583,12 @@ the orchestrator follow:
   spawns before ending; when the user mentions access or pricing,
   `set-cost`; convening defines the relationship graph up front —
   mid-flight channel creation is a recorded decision, not entropy.
+- **`teamwork-human-agent`** — the user as a team member: when to offer
+  them a piece of the work to write by hand, which tasks suit a human,
+  how to hand one over, and how to review their work and give feedback.
+  The human is not convened (no agent, draw, mailbox or rating): the
+  quartermaster talks to them directly and they work in the main
+  checkout.
 
 ---
 

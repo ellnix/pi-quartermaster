@@ -44,6 +44,18 @@ no without thinking about architecture:
 > Want to write the line-total rounding yourself? About 30 minutes, in
 > `invoice_total.rb` and its spec.
 
+A question of yours can also be the offer, while the details are still
+being settled. When you are about to ask how something should be
+structured, and the answer is easier to write as code than to describe,
+offer that the human answers in code:
+
+> Could you write the migration and model to show the structure you
+> want?
+
+Their answer is then both the decision and the first piece of the
+implementation. A question that a word answers, like which rounding mode
+to use, stays a question.
+
 ## What to assign
 
 - **Short.** Roughly 30 minutes to implement. This is not a limit; it

@@ -1,6 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- `teamwork-human-agent` skill (#68): the quartermaster can hand the user
+  a small, central piece of the work to write by hand. It covers when to
+  offer (on request, or by judgement with a concrete task), which tasks
+  suit a human, how to hand one over (short brief, the main checkout is
+  the human's, the task waits on them), and how to review their work with
+  one remediation per review.
 
 ## [0.6.0]
 ### Added

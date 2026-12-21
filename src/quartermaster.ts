@@ -28,6 +28,7 @@ import {
 	type WakeNotice,
 } from "./fleet/wake.ts";
 import { formatTaskAge, type TaskStatus } from "./fleet/record.ts";
+import { drawTasksText } from "./draw-tasks.ts";
 import {
 	type Ack,
 	type ConveneInput,
@@ -646,6 +647,20 @@ export default function quartermaster(pi: ExtensionAPI): void {
 			reason: Type.Optional(Type.String({ description: "Why, recorded in the composition history." })),
 		}),
 		execute: async (_id, params: CloseMailboxInput, _sig, _up, ctx) => ackText(await getEngine(ctx).closeMailbox(params)),
+	});
+
+	pi.registerTool({
+		name: "draw_tasks",
+		label: "Draw tasks",
+		description:
+			"Draw n tasks for the human, uniformly at random and without replacement, from the list " +
+			"you and the human settled on (the teamwork-human-tasks skill). Pass the final list, " +
+			"exclusions already removed. Never pick the human's tasks yourself: the draw is this tool's.",
+		parameters: Type.Object({
+			tasks: Type.Array(Type.String(), { description: "The candidate tasks, one short line each." }),
+			n: Type.Integer({ minimum: 1, description: "How many tasks the human asked for." }),
+		}),
+		execute: async (_id, params: { tasks: string[]; n: number }) => text(drawTasksText(params.tasks, params.n)),
 	});
 
 	pi.registerTool({

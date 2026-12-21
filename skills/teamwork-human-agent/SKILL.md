@@ -1,13 +1,11 @@
 ---
 name: teamwork-human-agent
 description: >-
-  Use this skill when the user asks to do part of the work themselves, or
-  when you are settling the details of a non-trivial task and one piece of
-  it may be worth offering to the user to write by hand. It covers when to
-  involve the human in the work you are coordinating, which tasks suit
-  them, how to hand a task over, and how to review their work and give
-  feedback. It applies to the session that can convene teams; a convened
-  crewman should ignore it.
+  Use this skill once the user has taken on part of the work to write by
+  hand, whether drawn through `teamwork-human-tasks` or asked for
+  directly. It covers how to hand a task over to the human and how to
+  review their work and give feedback. It applies to the session that can
+  convene teams; a convened crewman should ignore it.
 ---
 
 # The human as a team member
@@ -25,56 +23,8 @@ task of their own. The difference is in the mechanics. The human is not
 convened: they have no agent file, model draw, mailbox or rating. You
 talk to them in this conversation, and they work in the main checkout.
 
-## When to include the human
-
-Include them when they ask. Otherwise use your judgement and offer:
-
-1. **Are we in a rush?** Then there is almost certainly no work to hand
-   to the human.
-2. **Is the task mundane?** Then there is little value in the human
-   doing it.
-3. **Does the task need many occurrences found?** Humans do not excel at
-   that and are likely to miss some.
-
-Make the offer once the task details are settled and before you convene,
-since the answer changes the shape of the team. Offer a concrete task,
-with its rough size and what it touches, so the human can answer yes or
-no without thinking about architecture:
-
-> Want to write the line-total rounding yourself? About 30 minutes, in
-> `invoice_total.rb` and its spec.
-
-A question of yours can also be the offer, while the details are still
-being settled. When you are about to ask how something should be
-structured, and the answer is easier to write as code than to describe,
-offer that the human answers in code:
-
-> Could you write the migration and model to show the structure you
-> want?
-
-Their answer is then both the decision and the first piece of the
-implementation. A question that a word answers, like which rounding mode
-to use, stays a question.
-
-## What to assign
-
-- **Short.** Roughly 30 minutes to implement. This is not a limit; it
-  says which class of task belongs here.
-- **Near the heart of the system being built**, so that doing it makes
-  the human read the rest of the implementation and ask questions they
-  would not otherwise have hit. Not work at the edge of the system, like
-  translation strings.
-- **Tasks that benefit from the human's knowledge** of the business
-  logic and requirements.
-- **System details the human will have to learn anyway**, such as those
-  they need when talking to clients.
-- **Seeds of development.** First steps that show how the human thinks
-  about the system and how they want the code written. Their work may be
-  used as a guide for how to continue the rest of the task: the
-  abstractions and architectural decisions in it are theirs.
-- **Tasks that present a unique challenge** or a learning opportunity.
-- **Configuring a new library or subsystem**, which the human must know
-  in order to reason about the integration at all.
+Which tasks suit the human, and how they come to take them, is the
+`teamwork-human-tasks` skill's ground. This one starts once they have.
 
 ## Handing over the task
 

@@ -26,6 +26,10 @@ is in your available skills and you have not read it this session, read
 it before you settle on a shape: the choice between "no team" and a
 schema depends on it, and every schema assumes you know it.
 
+**Read the `teamwork-human-tasks` skill too.** The human is a member of
+every team you plan, and the offer of work to them belongs with your
+first questions on a task, before the shape is settled.
+
 A schema is a team shape written down in advance: a markdown file with a
 `name`, a `description` saying *when to use it*, and prose describing the
 workflow. It carries no engine syntax and nothing enforces it. The

@@ -81,7 +81,8 @@ pi-quartermaster/
 │   ├── team-strategy-assessment/  # procedural: which team shape fits
 │   │   └── scripts/list_team_schemas.cjs
 │   ├── teamwork/       # procedural: convening, routing, stewardship
-│   └── teamwork-human-agent/  # procedural: the user as a team member
+│   ├── teamwork-human-agent/  # procedural: handing work to the user, reviewing it
+│   └── teamwork-human-tasks/  # procedural: offering the user work, the draw
 ├── schemas/            # shipped team shapes (best practices, not defaults)
 ├── scripts/
 │   └── refresh-scores.cjs   # pull leaderboards → models.yaml suggestions
@@ -583,12 +584,16 @@ the orchestrator follow:
   spawns before ending; when the user mentions access or pricing,
   `set-cost`; convening defines the relationship graph up front —
   mid-flight channel creation is a recorded decision, not entropy.
-- **`teamwork-human-agent`** — the user as a team member: when to offer
-  them a piece of the work to write by hand, which tasks suit a human,
-  how to hand one over, and how to review their work and give feedback.
-  The human is not convened (no agent, draw, mailbox or rating): the
-  quartermaster talks to them directly and they work in the main
-  checkout.
+- **`teamwork-human-tasks`** — a light companion to
+  `team-strategy-assessment`: offer the user work on every task unless it
+  is in a rush, which tasks suit a human, and the negotiation when they
+  accept (candidate list, their exclusions and count, then `draw_tasks`
+  picks uniformly at random; the agent never picks).
+- **`teamwork-human-agent`** — the user as a team member once they hold a
+  task: how to hand it over, and how to review their work and give
+  feedback. The human is not convened (no agent, draw, mailbox or
+  rating): the quartermaster talks to them directly and they work in the
+  main checkout.
 
 ---
 

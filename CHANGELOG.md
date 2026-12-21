@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 ### Added
+- `teamwork-human-tasks` skill and `draw_tasks` tool (#70). A light
+  companion to `team-strategy-assessment` makes offering the user work the
+  default on every task, unless it is in a rush. When the user accepts,
+  the agent lists candidate tasks, the user strikes the ones they would
+  not take and says how many they want, and `draw_tasks` draws that many
+  uniformly at random without replacement (a Fisher–Yates draw on
+  `crypto.randomInt`). `teamwork-human-agent` now covers only handover
+  and review; which tasks suit a human moved to the new skill.
 - `teamwork-human-agent` skill (#68): the quartermaster can hand the user
   a small, central piece of the work to write by hand. It covers when to
   offer (on request, by judgement with a concrete task, or in place of a

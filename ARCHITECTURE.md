@@ -566,7 +566,9 @@ leaves the team dead but revivable (below). A second
   team; every earlier entry holds it as it was when the next one on the
   team's way there was added (journal timestamps against entry timestamps);
   a branch inherits that from where it split off, and a fork (entry ids are
-  kept) has nothing the team did after the fork was made. Entries before the
+  kept) has nothing the team did after the fork was made. A node holds one team:
+  once a branch has gone on to convene or copy another, dissolved or not, the
+  older one is no longer copied there (a dead team can still be revived). Entries before the
   convene have no team, nor has any point at or after a dissolve.
 - There `revive_team` makes a copy under a new id, whether the source is
   running, dead or dissolved later, and never writes to the source: the

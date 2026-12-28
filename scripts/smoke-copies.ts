@@ -190,6 +190,16 @@ ok("after a run of its own it is ratable again", !(await tool("rate_member", { m
 await tool("dissolve_team");
 ok("ending the copy leaves the source's trees", !fs.existsSync(tree) && fs.existsSync(sourceTree));
 
+// --- A branch that has gone on to another team has left the source behind.
+await runtime.session.navigateTree(early);
+await tool("revive_team", { teamId: sourceId });
+await mark("with the copy");
+await tool("dissolve_team");
+await mark("without it");
+ok("after a copy was made and ended, the source is not offered again", offered() === undefined && (await tool("revive_team")).includes("no team to revive"));
+await runtime.session.navigateTree(early);
+ok("before that later team, it still is", offered()!.includes(sourceId));
+
 // --- Back where the source got to, it is itself again.
 await runtime.session.navigateTree(late);
 ok("the reached point holds the team itself", source.attached && fleets().length === 1 && offered() === undefined);
@@ -222,6 +232,14 @@ await mark("back");
 await tool("dissolve_team");
 const gone = await mark("after the dissolve");
 ok("after the dissolve there is nothing to bring back", fleets().length === 0 && offered() === undefined);
+// Nor does a later team, convened and ended on an earlier branch, give way to it.
+await runtime.session.navigateTree(early);
+await mark("another way");
+await tool("convene_team", { members: [{ agent: "idler" }] });
+await mark("with a fresh team");
+await tool("dissolve_team");
+await mark("and without");
+ok("ending a later team does not bring the dissolved source back", offered() === undefined && (await tool("revive_team")).includes("no team to revive"));
 // The commit the source recorded at the early point has since disappeared.
 const lostSha = "f".repeat(40);
 const recorded = replay(readJournal(sourceRecord)).members.find((m) => m.name === "writer")!;

@@ -111,6 +111,16 @@ function homeEntries(events: readonly JournalEvent[], session: Session): Array<{
 	}
 }
 
+/** Where on the branch a record was convened or copied, from its first line; -1 when it was not. */
+function convenedAt(teamId: string, branch: readonly string[]): number {
+	try {
+		const head = JSON.parse(endLine(journalFile(recordDir(teamId)), "first")) as JournalEvent;
+		return head.type === "created" && head.origin.nodeId !== null ? branch.indexOf(head.origin.nodeId) : -1;
+	} catch {
+		return -1;
+	}
+}
+
 /** What one record offers here, or nothing: no shared history, or dissolved by then. */
 function offerOf(teamId: string, session: Session, branch: ReadonlySet<string>): (Offer & { depth: number }) | undefined {
 	const recordPath = recordDir(teamId);
@@ -154,7 +164,7 @@ function offerOf(teamId: string, session: Session, branch: ReadonlySet<string>):
 			team,
 			events: prefix,
 			pid: here ? otherOwner(recordPath) : undefined,
-			depth: origin === null ? -1 : [...branch].indexOf(split >= 0 ? way[split].id : origin),
+			depth: split >= 0 ? [...branch].indexOf(way[split].id) : origin === null ? -1 : [...branch].indexOf(origin),
 		};
 	} catch {
 		return undefined;
@@ -169,10 +179,17 @@ export function offers(session: Session | undefined): Offer[] {
 	if (!session?.getSessionId) return [];
 	const branch = new Set(session.getBranch().map((entry) => entry.id));
 	const running = new Set(runningFleets().map((f) => f.id));
-	const found = recordIds().flatMap((teamId) => {
+	const ids = recordIds();
+	const entries = [...branch];
+	const convened = ids.map((teamId) => ({ teamId, at: convenedAt(teamId, entries) }));
+	// A node holds one team: once this branch has gone on to another, dissolved
+	// or not, there is no copying the older one. A dead team keeps its offer to
+	// be revived, since it still has worktrees of its own.
+	const superseded = (o: Offer & { depth: number }) => o.kind === "copy" && convened.some((c) => c.teamId !== o.teamId && c.at > o.depth);
+	const found = ids.flatMap((teamId) => {
 		const offer = offerOf(teamId, session, branch);
 		// A running team is not revived where it stands; it can still be copied.
-		return offer && !(offer.kind === "revive" && running.has(teamId)) ? [offer] : [];
+		return offer && !superseded(offer) && !(offer.kind === "revive" && running.has(teamId)) ? [offer] : [];
 	});
 	const created = (o: Offer) => o.events[0].ts;
 	return found.sort((a, b) => b.depth - a.depth || created(b) - created(a));

@@ -13,7 +13,7 @@
  * tools passed as custom tools instead, never the quartermaster surface.
  */
 
-import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { createEngine } from "./create-engine.ts";
@@ -28,6 +28,8 @@ import {
 	type WakeNotice,
 } from "./fleet/wake.ts";
 import { formatTaskAge, type TaskStatus } from "./fleet/record.ts";
+import { attachedFleet, runningFleets } from "./fleet/registry.ts";
+import { pendingAsks } from "./fleet/record.ts";
 import { drawTasksText } from "./draw-tasks.ts";
 import {
 	type Ack,
@@ -69,7 +71,7 @@ function ackText(ack: Ack): { content: { type: "text"; text: string }[]; details
 export function teamText(status: TeamStatus): { content: { type: "text"; text: string }[]; details: unknown } {
 	const lines: string[] = [];
 	if (!status.convened) {
-		lines.push("No team is convened.");
+		lines.push(status.others?.length ? "No team is attached here." : "No team is convened.");
 		const avail = status.available;
 		if (avail && avail.agents.length > 0) {
 			lines.push("", "Agents you can convene (pick by description; each has its own tools and spec):");
@@ -115,6 +117,12 @@ export function teamText(status: TeamStatus): { content: { type: "text"; text: s
 		}
 		if (status.unreadReports > 0) {
 			lines.push(`${status.unreadReports} unread report(s) — read_channel "reports".`);
+		}
+	}
+	if (status.others?.length) {
+		lines.push("", "Other teams still running (dissolve_team with teamId ends one):");
+		for (const team of status.others) {
+			lines.push(`- ${team.teamId}: ${team.members.map((m) => `${m.name} [${m.state}]`).join(", ") || "no members"}`);
 		}
 	}
 	for (const w of status.warnings) {
@@ -295,7 +303,42 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		syncWake(wake, active.wakeSource());
 	};
 
-	pi.on("session_shutdown", () => {
+	// A team stays with its place in the session tree. While attached, that
+	// place follows the leaf; every event after which the leaf may have moved on
+	// records it.
+	const follow = (ctx: ExtensionContext): void => {
+		attachedFleet(ctx.sessionManager)?.reach(ctx.sessionManager.getLeafId());
+	};
+
+	// Attach whichever running team belongs where the session now stands, and
+	// let go of the rest: they work on, without wakes.
+	const reconcile = (ctx: ExtensionContext): void => {
+		const mine = attachedFleet(ctx.sessionManager);
+		for (const fleet of runningFleets()) if (fleet !== mine) fleet.attached = false;
+		if (!mine) return wake.stop();
+		// Asking the engine for the wake source also hands the team this context.
+		followTeam(getEngine(ctx as ExtensionToolContext));
+		follow(ctx);
+		if (mine.attached) return;
+		mine.attached = true;
+		// The watch starts from here; this is what was filed before it.
+		wake.catchUp(mine.unreadReports(), pendingAsks(mine.record!));
+	};
+
+	pi.on("session_start", (_event, ctx) => reconcile(ctx));
+	pi.on("session_tree", (_event, ctx) => reconcile(ctx));
+	pi.on("session_before_tree", (_event, ctx) => follow(ctx));
+	pi.on("before_agent_start", (_event, ctx) => follow(ctx));
+	pi.on("tool_call", (_event, ctx) => follow(ctx));
+	pi.on("turn_end", (_event, ctx) => follow(ctx));
+	pi.on("agent_end", (_event, ctx) => follow(ctx));
+	pi.on("session_compact", (_event, ctx) => follow(ctx));
+
+	pi.on("session_shutdown", (event, ctx) => {
+		follow(ctx);
+		// Quitting ends the process and the teams with it; anything else leaves
+		// them running for the next instance to attach.
+		if (event.reason !== "quit") for (const fleet of runningFleets()) fleet.attached = false;
 		wake.stop();
 	});
 
@@ -670,11 +713,14 @@ export default function quartermaster(pi: ExtensionAPI): void {
 			"Dissolve the team: collect final reports, dispose the child sessions. Best " +
 			"practice: rate every member first (rate_member) — a dissolution without " +
 			"ratings wastes the session's evidence. The record persists; reconvening " +
-			"draws fresh models with the record as the blackboard.",
-		parameters: Type.Object({}),
-		execute: async (_id, _params, _sig, _up, ctx) => {
-			const status = await getEngine(ctx).dissolve();
-			followTeam(engine);
+			"draws fresh models with the record as the blackboard. Without teamId it dissolves the " +
+			"attached team; team_list names the other running teams.",
+		parameters: Type.Object({
+			teamId: Type.Optional(Type.String({ description: "A running team to dissolve, from team_list. Omit for the attached one." })),
+		}),
+		execute: async (_id, params: { teamId?: string }, _sig, _up, ctx) => {
+			const status = await getEngine(ctx).dissolve(params.teamId);
+			reconcile(ctx);
 			return teamText(status);
 		},
 	});

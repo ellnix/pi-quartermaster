@@ -231,6 +231,21 @@ export class WakeWatcher {
 		this.malformed = 0;
 	}
 
+	/**
+	 * Digest entries already on file, through the same window and policy as
+	 * new ones: what a team reattached after working unattended has to say.
+	 */
+	catchUp(reports: WakeReport[], asks: WakeAsk[]): void {
+		if (!this.recordPath) return;
+		for (const report of reports) {
+			const error = report.status === "error";
+			if ((error ? this.policy.errors : this.policy.reports) !== "immediate") continue;
+			(error ? this.pendingErrors : this.pendingReports).push(report);
+		}
+		if (this.policy.asks === "immediate") this.pendingAsks.push(...asks);
+		if (this.pendingReports.length + this.pendingErrors.length + this.pendingAsks.length > 0) this.schedule();
+	}
+
 	/** True while a record is being watched. */
 	get watching(): boolean {
 		return this.watcher !== null;

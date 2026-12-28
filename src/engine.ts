@@ -218,6 +218,8 @@ export interface AvailableConfig {
 }
 
 export interface TeamStatus {
+	/** Teams this pi process is running that are not attached here. */
+	others?: Array<{ teamId: string; members: Array<{ name: string; state: MemberStatus["state"] }> }>;
 	/** Configured agents and mailboxes; present when no team is convened. */
 	available?: AvailableConfig;
 	convened: boolean;
@@ -390,7 +392,8 @@ export interface QuartermasterEngine {
 	setOverride(input: SetOverrideInput): Promise<Ack>;
 	pendingAsks(): Promise<PendingAsk[]>;
 	resolveAsk(input: ResolveAskInput): Promise<Ack>;
-	dissolve(): Promise<TeamStatus>;
+	/** The attached team, or the running team named. */
+	dissolve(teamId?: string): Promise<TeamStatus>;
 	addMember(input: AddMemberInput): Promise<Ack>;
 	removeMember(input: RemoveMemberInput): Promise<Ack>;
 	/** List quartermaster worktrees of this repository, or prune the unclaimed ones. */
@@ -467,7 +470,7 @@ export class NotConfiguredEngine implements QuartermasterEngine {
 		return this.ack("permission resolution arrives with the permissions module");
 	}
 
-	async dissolve(): Promise<TeamStatus> {
+	async dissolve(_teamId?: string): Promise<TeamStatus> {
 		return this.team("nothing to dissolve");
 	}
 

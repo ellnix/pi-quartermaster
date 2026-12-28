@@ -48,7 +48,10 @@ function endsInNewline(file: string): boolean {
 }
 
 type AppendListener = (file: string, endByte: number) => void;
-const appendListeners = new Map<string, AppendListener>();
+// On globalThis: after /reload a new copy of this module appends to the logs
+// of a team whose journal listens from the old one.
+const LISTENERS = Symbol.for("pi-quartermaster.append-listeners");
+const appendListeners: Map<string, AppendListener> = ((globalThis as { [LISTENERS]?: Map<string, AppendListener> })[LISTENERS] ??= new Map());
 
 /**
  * Hear of every append to one record's logs: the file's path under the record

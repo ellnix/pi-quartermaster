@@ -332,10 +332,19 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		attachedFleet(ctx.sessionManager)?.reach(reachedEntry(ctx.sessionManager.getBranch()));
 	};
 
+	// Revival is offered, never done unasked. In the footer: a notice line is
+	// lost when pi redraws the transcript.
+	const offer = (ctx: ExtensionContext, attached: boolean): void => {
+		if (!ctx.hasUI) return;
+		const dead = attached ? undefined : revivable(ctx.sessionManager)[0];
+		ctx.ui.setStatus("quartermaster-revive", dead && `team ${dead.teamId} can be revived (revive_team)`);
+	};
+
 	// Attach whichever running team belongs where the session now stands, and
 	// let go of the rest: they work on, without wakes.
 	const reconcile = (ctx: ExtensionContext): void => {
 		const mine = attachedFleet(ctx.sessionManager);
+		offer(ctx, mine !== undefined);
 		for (const fleet of runningFleets()) if (fleet !== mine) fleet.attached = false;
 		if (!mine) return wake.stop();
 		// Asking the engine for the wake source also hands the team this context.
@@ -347,16 +356,8 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		wake.catchUp(mine.unreadReports(), pendingAsks(mine.record!), mine.announced);
 	};
 
-	// Revival is offered, never done unasked.
-	const offer = (ctx: ExtensionContext): void => {
-		reconcile(ctx);
-		if (!ctx.hasUI || attachedFleet(ctx.sessionManager)) return;
-		for (const { teamId } of revivable(ctx.sessionManager).slice(0, 1)) {
-			ctx.ui.notify(`Team ${teamId} from before pi quit can be revived here (revive_team); see team_list.`, "info");
-		}
-	};
-	pi.on("session_start", (_event, ctx) => offer(ctx));
-	pi.on("session_tree", (_event, ctx) => offer(ctx));
+	pi.on("session_start", (_event, ctx) => reconcile(ctx));
+	pi.on("session_tree", (_event, ctx) => reconcile(ctx));
 	pi.on("session_before_tree", (_event, ctx) => follow(ctx));
 	pi.on("turn_end", (_event, ctx) => follow(ctx));
 
@@ -430,7 +431,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		}),
 		execute: async (_id, params: ConveneInput, _sig, _up, ctx) => {
 			const status = await getEngine(ctx).convene(params);
-			followTeam(engine);
+			reconcile(ctx);
 			const result = teamText(status);
 			const note = status.convened ? waitingNote(engine?.wakeSource()?.policy ?? null) : "";
 			if (note) result.content[0].text += `\n\n${note}`;

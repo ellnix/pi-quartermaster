@@ -37,7 +37,7 @@ function records(): Array<{ teamId: string; recordPath: string; team?: Revision 
 	}
 	return names.flatMap((teamId) => {
 		const recordPath = recordDir(teamId);
-		if (!fs.existsSync(journalFile(recordPath))) return [];
+		if (!fs.existsSync(journalFile(recordPath)) || endsDissolved(journalFile(recordPath))) return [];
 		try {
 			const team = replay(readJournal(recordPath));
 			return team.dissolved ? [] : [{ teamId, recordPath, team }];
@@ -45,6 +45,18 @@ function records(): Array<{ teamId: string; recordPath: string; team?: Revision 
 			return [{ teamId, recordPath }];
 		}
 	});
+}
+
+/** Whether the last line is the tombstone, without reading what are mostly dead records. */
+function endsDissolved(file: string): boolean {
+	const fd = fs.openSync(file, "r");
+	try {
+		const tail = Buffer.alloc(Math.min(100, fs.fstatSync(fd).size));
+		fs.readSync(fd, tail, 0, tail.length, fs.fstatSync(fd).size - tail.length);
+		return tail.toString("utf8").endsWith('"type":"dissolved"}\n');
+	} finally {
+		fs.closeSync(fd);
+	}
 }
 
 /** Ids of every team that is not dissolved, running or not. */

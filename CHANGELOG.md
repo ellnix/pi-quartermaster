@@ -17,9 +17,10 @@
   running teams, `dissolve_team` takes a `teamId`, and a new team can be
   convened where none is attached. `scripts/smoke-reattach.ts` covers it.
 - Revive after quit, the third step of durable teams (#72). A team whose pi
-  process has ended is offered where its session reached, and the new
+  process has ended is offered in the footer and `team_list`, and the new
   `revive_team` tool brings it back in place: same id, record and worktrees,
   members idle on their models with their own tools, nothing run or resent.
+  A vanished worktree is checked out again from its branch.
   `dissolve_team` with a `teamId` also ends a dead team. `worktrees` prune now
   keeps the trees of every team that is not dissolved. Copies for earlier
   points and forks are not there yet. `scripts/smoke-revive.ts` covers it.

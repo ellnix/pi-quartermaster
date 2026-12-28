@@ -96,11 +96,12 @@ const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, sessionMan
 	const model = services.modelRuntime.getModel(parent.getModel().provider, parent.getModel().id) ?? parent.getModel();
 	return { ...(await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model })), services, diagnostics: services.diagnostics };
 };
-const notices: string[] = [];
+const footer = new Map<string, string | undefined>();
+const offered = () => footer.get("quartermaster-revive");
 const errors: string[] = [];
 async function start(sessionManager: SessionManager) {
 	const runtime = await createAgentSessionRuntime(createRuntime, { cwd: repo, agentDir, sessionManager });
-	const uiContext = new Proxy({ notify: (m: string) => notices.push(m) } as any, { get: (t, k) => t[k] ?? (() => undefined) });
+	const uiContext = new Proxy({ setStatus: (key: string, text?: string) => footer.set(key, text) } as any, { get: (t, k) => t[k] ?? (() => undefined) });
 	const bind = () => runtime.session.bindExtensions({ uiContext, onError: (e: any) => errors.push(`${e.event}: ${e.error}`) });
 	runtime.setRebindSession(bind);
 	await bind();
@@ -186,7 +187,7 @@ const tree = saved("writer").placement!.path;
 	ok("a team of a live process is reported as such", (await peek.tool("team_list")).includes("runs in another pi process"));
 	ok("and cannot be revived", (await peek.tool("revive_team", { teamId })).includes("runs in another pi process"));
 	ok("or dissolved", (await peek.tool("dissolve_team", { teamId })).includes("runs in another pi process") && !revision().dissolved);
-	ok("and is not offered", notices.length === 0);
+	ok("and is not offered", offered() === undefined);
 	await peek.runtime.dispose();
 }
 await first.kill();
@@ -218,7 +219,7 @@ fs.rmSync(away, { recursive: true });
 
 const fresh = await start(SessionManager.open(first.sessionFile));
 const { runtime, tool, sm } = fresh;
-ok("session start offers the dead team", notices.some((n) => n.includes(teamId) && n.includes("revive_team")));
+ok("session start offers the dead team", offered()!.includes(teamId) && offered()!.includes("revive_team"));
 ok("and revives nothing by itself", fleets().length === 0 && seen.length === 0);
 const listed = await tool("team_list");
 ok("team_list offers it", listed.includes("No team is attached here") && listed.includes(teamId) && listed.includes("revive_team brings it back"));
@@ -245,8 +246,9 @@ await runtime.switchSession(home);
 await runtime.session.navigateTree(tip);
 
 const revived = await tool("revive_team");
-const team = fleets()[0];
+let team = fleets()[0];
 const member = (name: string) => team.members.get(name);
+ok("and the offer goes", offered() === undefined);
 ok("revived under the same id and record", team?.id === teamId && team.record === record && revived.includes(teamId));
 ok("the worktree is as it was, unstaged work included", fs.readFileSync(path.join(tree, "dirty.txt"), "utf8") === "unstaged work\n" && member("writer").placement.path === tree);
 ok("cut-off members are idle and marked interrupted", member("writer").state === "idle" && member("writer").note.includes("interrupted") && member("reader").state === "idle" && member("reader").note.includes("interrupted"));
@@ -257,7 +259,7 @@ ok("the transcript opens at the journaled entry, not the file's end", member("wr
 ok("a member whose model is gone fails with the reason", member("ghost").state === "error" && member("ghost").note.includes("faux-gone") && !member("ghost").session);
 ok("a member with no transcript is not started", member("idler").state === "unstarted");
 ok("unanswered asks are closed as denied", pendingAsks(record).length === 0);
-ok("in-flight input is reported as possibly delivered", revived.includes("may or may not have reached it") && member("writer").inFlight.some((m: any) => m.text.includes("STEERED-NOTE")));
+ok("in-flight input is reported as possibly delivered", revived.includes("may or may not have reached it") && member("writer").inFlight.length === 0);
 await sleep(200);
 ok("nothing runs until asked", seen.length === 0);
 ok("the journal goes on where it was", readJournal(record).length > 0 && saved("writer").state === "idle");
@@ -268,6 +270,11 @@ const shown = seen.at(-1)!;
 ok("queued input goes with the next message", shown.includes("QUEUED-NOTE") && shown.includes("carry on"));
 ok("in-flight input is not resent", !shown.includes("STEERED-NOTE") && !shown.includes("PAST-THE-JOURNAL") && shown.includes("TASK-WRITE"));
 ok("and the interrupted mark goes", member("writer").note === undefined);
+// As if this process ended too: the running team is forgotten and revived again.
+(globalThis as any)[Symbol.for("pi-quartermaster.fleets")].clear();
+const again = await tool("revive_team");
+team = fleets()[0];
+ok("a member that has run since is not interrupted again", member("writer").note === undefined && !again.includes("writer: quartermaster"));
 await tool("message_member", { member: "idler", body: "begin" });
 await until("the idler to finish", () => member("idler").state === "idle" && member("idler").runs === 1);
 ok("the other starts from its saved task", seen.at(-1)!.includes("TASK-IDLE") && seen.at(-1)!.includes("begin"));
@@ -289,6 +296,21 @@ await runtime.dispose();
 	await elsewhere.tool("worktrees", { prune: true, all: true, discardDirty: true });
 	ok("and its trees can be pruned", !fs.existsSync(secondTree));
 	await elsewhere.runtime.dispose();
+}
+
+// A reboot empties the temp dir the trees live in.
+{
+	const third = await convene();
+	await third.kill();
+	const lost = replay(readJournal(third.record)).members.find((m) => m.name === "writer")!.placement!;
+	fs.rmSync(lost.path, { recursive: true });
+	const rebooted = await start(SessionManager.open(third.sessionFile));
+	const result = await rebooted.tool("revive_team");
+	const writer = fleets()[0].members.get("writer");
+	ok("a lost worktree is checked out again from its branch", writer.state === "idle" && git(lost.path, "branch", "--show-current") === lost.branch);
+	ok("saying what was lost, to both", result.includes("uncommitted changes are lost") && writer.notices.some((n: string) => n.includes("is gone")));
+	await rebooted.tool("dissolve_team");
+	await rebooted.runtime.dispose();
 }
 
 ok("no extension handler failed", errors.length === 0);

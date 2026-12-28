@@ -735,6 +735,7 @@ export class Fleet {
 	async revive(recordPath: string, team: Revision): Promise<string[]> {
 		const warnings: string[] = [];
 		const journal = reopenJournal(recordPath);
+		if (fs.existsSync(team.created.cwd)) this.trees = new WorktreeManager(team.created.cwd, this.trees.config);
 		this.restoring = true;
 		this.owner = { sessionId: team.reached.sessionId, sessionFile: team.created.origin.sessionFile, nodeId: team.reached.nodeId };
 		this.takeOver(journal);
@@ -746,6 +747,7 @@ export class Fleet {
 		for (const saved of team.members) this.members.set(saved.name, restoredMember(saved));
 		this.denyPendingAsks("denied: pi quit while this ask was waiting");
 		try {
+			// Roster order is spawn order, so a tree's owner comes before the members attached to it.
 			for (const saved of team.members) await this.reopen(this.members.get(saved.name)!, saved, team.created.cwd, warnings);
 		} finally {
 			this.restoring = false;
@@ -769,8 +771,12 @@ export class Fleet {
 		const model = this.ctx.modelRegistry.find(member.modelId!.slice(0, slash), member.modelId!.slice(slash + 1))!;
 		const tree = member.placement;
 		const cwd = tree && tree.mode !== "shared" ? tree.cwd : teamCwd;
-		if (!fs.existsSync(cwd)) return fail(`its working directory ${cwd} is gone`);
 		try {
+			if (tree?.mode === "per-member" && !member.treeReleased && !fs.existsSync(tree.path)) {
+				await this.trees.restore(tree);
+				this.lostWork(member, tree, warnings);
+			}
+			if (!fs.existsSync(cwd)) return fail(`its working directory ${cwd} is gone`);
 			let manager: SessionManager;
 			if (saved.entryId) {
 				manager = openMemberSession(this.recordPath!, saved.sessionFile, cwd);
@@ -800,11 +806,24 @@ export class Fleet {
 				warnings.push(
 					`${member.name}: ${member.inFlight.flatMap((m) => m.ids).join(", ")} may or may not have reached it — not resent; send again if needed`,
 				);
+				// Said once; kept, it would mark the member interrupted at every revive.
+				member.inFlight = [];
 			}
 			this.sample(member, { head: true });
 			this.observe(member, session);
 		} catch (err) {
 			fail(String(err));
+		}
+	}
+
+	/** Tell everyone who worked in a re-added tree that only its commits came back. */
+	private lostWork(owner: FleetMember, tree: Placement, warnings: string[]): void {
+		warnings.push(`${owner.name}: its worktree was gone and has been checked out again from ${tree.branch}; uncommitted changes are lost`);
+		for (const member of this.members.values()) {
+			if (member.state === "removed" || member.placement?.path !== tree.path) continue;
+			member.notices.push(
+				`The worktree ${tree.path} was lost and checked out again from branch ${tree.branch}. Anything uncommitted in it is gone: check before relying on it.`,
+			);
 		}
 	}
 
@@ -1472,7 +1491,7 @@ export class Fleet {
 		// member gets the whole current picture in its standing instructions.
 		const notices = recipient.notices.splice(0);
 		const preface = notices.length > 0 && recipient.state !== "unstarted"
-			? `CHANNEL CHANGES since you last heard from the Quartermaster:\n${notices.map((n) => `- ${n}`).join("\n")}\n\n`
+			? `CHANGES since you last heard from the Quartermaster:\n${notices.map((n) => `- ${n}`).join("\n")}\n\n`
 			: "";
 		const text = `${preface}${framing}\n${body}`;
 		const ids = id ? [`${channel}:${id}`] : [];

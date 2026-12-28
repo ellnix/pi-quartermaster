@@ -535,11 +535,15 @@ leaves the team dead but revivable (below). A second
 - `<record>/owner.json` names the process running a team (pid and start
   time). While it lives the team is its alone: no other process revives or
   dissolves it. Once it is gone, a team not dissolved is dead.
-- A dead team is offered, in `team_list` and a notice, where its session is
-  current and the branch holds the entry it reached. `revive_team` brings it
-  back in place: same id, record and worktrees, unstaged work untouched, no
-  setup rerun. It is never revived unasked. Other points of the history and
-  forks are told that copies are not supported yet.
+- A dead team is offered, in `team_list` and the footer status, where its
+  session is current and the branch holds the entry it reached.
+  `revive_team` brings it back in place: same id, record and worktrees,
+  unstaged work untouched. It is never revived unasked. Other points of the
+  history and forks are told that copies are not supported yet.
+- A worktree whose directory has vanished (a reboot empties the temp dir) is
+  checked out again from its branch, with copy and setup rerun under the
+  same trust rule; the member and quartermaster are told that uncommitted
+  work is gone.
 - Members return idle on their recorded model, with their tool allowlist and
   crewman tools passed again (pi would otherwise restore its default tools),
   their transcript opened at the journaled entry, not the file's end. A

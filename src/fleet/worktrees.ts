@@ -120,7 +120,7 @@ export function branchFor(teamId: string, member: string): string {
 export class WorktreeManager {
 	constructor(
 		private cwd: string,
-		private config: WorktreeConfig,
+		readonly config: WorktreeConfig,
 	) {}
 
 	/**
@@ -163,11 +163,7 @@ export class WorktreeManager {
 			provisioned: { copied: [] as string[], setup: [] as string[] },
 		};
 		try {
-			placement.provisioned.copied = await this.copyDeclared(info.toplevel, dir);
-			for (const command of this.config.setup) {
-				await runSetup(command, dir, this.config.setupTimeoutMs);
-				placement.provisioned.setup.push(command);
-			}
+			await this.provision(info.toplevel, dir, placement.provisioned);
 		} catch (err) {
 			await this.discard(info.toplevel, dir, branch);
 			throw new GitError(
@@ -175,6 +171,36 @@ export class WorktreeManager {
 			);
 		}
 		return placement;
+	}
+
+	/** Copy the declared files into a new tree and run setup, noting what was done. */
+	private async provision(toplevel: string, dir: string, done: { copied: string[]; setup: string[] }): Promise<void> {
+		done.copied = await this.copyDeclared(toplevel, dir);
+		for (const command of this.config.setup) {
+			await runSetup(command, dir, this.config.setupTimeoutMs);
+			done.setup.push(command);
+		}
+	}
+
+	/**
+	 * Check a member's branch out again where its tree was, after the directory
+	 * vanished (a reboot empties the temp dir). Commits are all that survives.
+	 */
+	async restore(placement: Placement): Promise<void> {
+		const info = await repoInfo(this.cwd);
+		if (!info || !placement.branch || !(await this.branchExists(info.toplevel, placement.branch))) {
+			throw new GitError(`its worktree ${placement.path} is gone, and branch ${placement.branch} with it`);
+		}
+		fs.mkdirSync(path.dirname(placement.path), { recursive: true });
+		// --force: the vanished tree is still registered at this path.
+		await git(info.toplevel, ["worktree", "add", "--force", placement.path, placement.branch]);
+		try {
+			await this.provision(info.toplevel, placement.path, { copied: [], setup: [] });
+		} catch (err) {
+			// The tree only: the branch holds the member's work.
+			await git(info.toplevel, ["worktree", "remove", "--force", placement.path]);
+			throw err;
+		}
 	}
 
 	/**

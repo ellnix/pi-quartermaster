@@ -2,7 +2,7 @@
  * Wake smoke check: drives the watcher against a fixture record dir, with no
  * pi session and no live team.
  *
- *   PI_CODING_AGENT_DIR=/tmp/qm-wake npx tsx scripts/smoke-wake.ts
+ *   npx tsx scripts/smoke-wake.ts
  *
  * Asserts the behavior the wake feature promises: reports and asks produce
  * one debounced digest notice each burst, the digest carries ids and one-line
@@ -13,7 +13,6 @@
  * is worse than no watcher, because the quartermaster believes it is woken.
  */
 
-process.env.PI_CODING_AGENT_DIR ??= "/tmp/qm-wake-agent-dir";
 
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -25,7 +24,8 @@ import { WAKE_CUSTOM_TYPE, WakeWatcher, syncWake, wakeMessage, type WakeNotice }
 
 const FAST: WakePolicy = { ...DEFAULT_WAKE, debounceMs: 60 };
 
-fs.rmSync(process.env.PI_CODING_AGENT_DIR, { recursive: true, force: true });
+// Private to this run: a fixed path collides with a concurrent one.
+process.env.PI_CODING_AGENT_DIR = fs.mkdtempSync(`${os.tmpdir()}/qm-wake-agent-`);
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = ""): void {

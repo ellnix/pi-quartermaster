@@ -238,10 +238,12 @@ const returned = await wakes();
 ok("navigating back reattaches with one digest", team.attached && returned.length === seen + 1 && returned.at(-1)!.includes("make two"));
 
 // Bookkeeping entries at the leaf (pi's cache warmer and model changes write
-// them) are hidden in /tree, so the team must not be recorded as being at one.
-const visible = [...sm().getBranch()].reverse().find((e: any) => e.type === "message" || e.type === "custom_message")!.id;
+// them) are hidden in /tree, and selecting an extension's message moves to its
+// parent, so the team must not be recorded as being at either.
+const visible = [...sm().getBranch()].reverse().find((e: any) => e.type === "message")!.id;
 sm().appendModelChange("faux-parent", "faux-1");
 sm().appendCustomEntry("smoke", {});
+sm().appendCustomMessageEntry("smoke", "a note", true);
 await runtime.session.navigateTree(beforeTeam);
 await runtime.session.navigateTree(visible);
 ok("returning to the last visible entry reattaches", team.attached);

@@ -459,8 +459,9 @@ anthropic/claude-opus-4-8:
   a run, so steering never races a plain prompt into the SDK's "already
   processing" refusal; a delivery refused in the settle window is queued
   rather than mistaken for a run error.
-- Children die with the parent process. Logs persist in the session
-  record; reconvening is a fresh draw with the record as the blackboard.
+- Children die with the parent process. Logs, the team journal and the
+  members' transcripts persist in the team record; reconvening is a fresh
+  draw with the record as the blackboard.
 
 **Task lists** — implemented in `src/fleet/record.ts` and the crewman tools:
 
@@ -502,8 +503,30 @@ anthropic/claude-opus-4-8:
   teamwork skill says to check reports before concluding a member is
   stalled, and never to terminate on a stale list alone.
 
-**Lifecycle:** convene → work → report → rate → dissolve.
-Dissolution-on-exit is a feature.
+**Lifecycle:** convene → work → report → rate → dissolve. Only
+`dissolve` ends a team for good. Quitting pi stops the running sessions and
+leaves the record; nothing restores a team from it yet (#72). A second
+`convene` while a team is live is refused and leaves that team as it is.
+
+**Team journal and member sessions** — `src/fleet/journal.ts`,
+`src/fleet/member-session.ts`:
+
+- `<record>/journal.jsonl` is an append-only, timestamped history of what
+  only the engine knows: where the team was convened from (session id and
+  entry), the roster with each member's definition, spec, model, tools,
+  task, placement and session file, the wiring, queued and in-flight
+  input, the ids of the reports read, each member's session entry and
+  worktree `HEAD` (sampled after its tool calls), how long each other log
+  was, and `dissolved`, which is terminal.
+- `replay` is pure and rebuilds the team at any revision (`seq`). Reading
+  refuses an unknown version or a bad line; only a torn last line is
+  ignored. If a write fails, journaling stops, `team_list` warns, and the
+  team keeps working.
+- Member sessions are pi's own session files under `<record>/sessions/`,
+  out of the project's `/resume` list. pi falls back to the project folder
+  when the directory is omitted, so it is passed on every create and open.
+- A report is read once `read_channel "reports"` has returned it; a tailed
+  read leaves older reports unread.
 
 ---
 
@@ -603,8 +626,10 @@ the orchestrator follow:
   trust; its highest-risk surface is the writing child's permission
   posture. The three-tier policy above is the mitigation; the authority
   bounds are user-authored.
-- All traffic is logged to the session record; logs are rating evidence
-  and audit trail. Retention follows the session's own lifecycle.
+- All traffic is logged to the team record; logs are rating evidence
+  and audit trail. The record also holds the members' transcripts and the
+  journal (prompts, tasks and queued messages), and it is kept after
+  dissolve until the user deletes it.
 - Mailbox traffic is declared observed — and is, actually, observed. The
   declaration is honest because the logs are real.
 - Children run headless: they cannot prompt the user directly; every

@@ -47,6 +47,16 @@ export function reportsFile(recordPath: string): string {
 	return path.join(recordPath, "reports.jsonl");
 }
 
+/** The team's history; see fleet/journal.ts. */
+export function journalFile(recordPath: string): string {
+	return path.join(recordPath, "journal.jsonl");
+}
+
+/** pi session files of the team's members; see fleet/member-session.ts. */
+export function memberSessionsDir(recordPath: string): string {
+	return path.join(recordPath, "sessions");
+}
+
 /** The ask log: asks and their resolutions share it, told apart by `type`. */
 export function asksFile(recordPath: string): string {
 	return path.join(recordPath, "asks.jsonl");

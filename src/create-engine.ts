@@ -118,7 +118,9 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		},
 
 		convene: async (input: ConveneInput): Promise<TeamStatus> => {
-			state.fleet = new Fleet(state.ctx, state.config, state.evidence, state.overrides);
+			// The guard lives in the fleet that holds the team: replacing it first
+			// would discard that team, so hand it the call and let it refuse.
+			if (!state.fleet?.convened) state.fleet = new Fleet(state.ctx, state.config, state.evidence, state.overrides);
 			return state.fleet.convene(input);
 		},
 
@@ -150,7 +152,8 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			}
 			if (input.channel === "reports") {
 				const entries = readReports(recordPath, tail);
-				state.fleet?.markReportsRead();
+				// Only what this call returns: a tail must not mark older reports read.
+				state.fleet?.markReportsRead(entries.map((e) => e.id));
 				return {
 					channel: "reports",
 					messages: entries.map((e) => ({

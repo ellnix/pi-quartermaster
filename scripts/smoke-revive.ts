@@ -102,7 +102,12 @@ const errors: string[] = [];
 async function start(sessionManager: SessionManager) {
 	const runtime = await createAgentSessionRuntime(createRuntime, { cwd: repo, agentDir, sessionManager });
 	const uiContext = new Proxy({ setStatus: (key: string, text?: string) => footer.set(key, text) } as any, { get: (t, k) => t[k] ?? (() => undefined) });
-	const bind = () => runtime.session.bindExtensions({ uiContext, onError: (e: any) => errors.push(`${e.event}: ${e.error}`) });
+	const bind = async () => {
+		await runtime.session.bindExtensions({ uiContext, onError: (e: any) => errors.push(`${e.event}: ${e.error}`) });
+		// pi learns of an extension provider's auth asynchronously, in every new
+		// runtime; a member spawned before it has would be refused its model.
+		await runtime.services.modelRuntime.getAvailable();
+	};
 	runtime.setRebindSession(bind);
 	await bind();
 	const idle = () => until("the quartermaster to be idle", () => !runtime.session.isStreaming);

@@ -766,7 +766,8 @@ export class Fleet {
 			warnings.push(`${member.name} ${member.note}`);
 		};
 		const problem = member.modelId ? this.modelProblem(member.modelId) : "it has no recorded model";
-		if (problem) return fail(problem);
+		// The team is attached once revived, so the retry is from a new process.
+		if (problem) return fail(`${problem} — once it is available, quit pi and revive the team again`);
 		const slash = member.modelId!.indexOf("/");
 		const model = this.ctx.modelRegistry.find(member.modelId!.slice(0, slash), member.modelId!.slice(slash + 1))!;
 		const tree = member.placement;

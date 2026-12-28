@@ -11,6 +11,7 @@
  */
 
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { asksFile, channelFile, compositionFile, reportsFile, tasksFile } from "../config/paths.ts";
 import type { ReportEntry } from "./crewman.ts";
 import type { ModelSource } from "../engine.ts";
@@ -46,6 +47,26 @@ function endsInNewline(file: string): boolean {
 	}
 }
 
+type AppendListener = (file: string, endByte: number) => void;
+const appendListeners = new Map<string, AppendListener>();
+
+/**
+ * Hear of every append to one record's logs: the file's path under the record
+ * and its length afterwards. The team journal uses it to mark how far each log
+ * had got. One listener per record; returns the unsubscribe.
+ */
+export function watchAppends(recordPath: string, listener: AppendListener): () => void {
+	appendListeners.set(recordPath, listener);
+	return () => {
+		appendListeners.delete(recordPath);
+	};
+}
+
+function appendRecord(recordPath: string, file: string, entry: Record<string, unknown>): void {
+	appendJsonl(file, entry);
+	appendListeners.get(recordPath)?.(path.relative(recordPath, file), fs.statSync(file).size);
+}
+
 export function readJsonl<T>(file: string, tail?: number): T[] {
 	let raw: string;
 	try {
@@ -71,7 +92,7 @@ export function appendReport(recordPath: string, entry: Omit<ReportEntry, "id">)
 	// Sequential per record: r1, r2, ... An explicit count beats parsing the
 	// last line, because a torn line must not restart the sequence.
 	const numbered: ReportEntry = { id: `r${existing.length + 1}`, ...entry };
-	appendJsonl(reportsFile(recordPath), numbered as unknown as Record<string, unknown>);
+	appendRecord(recordPath, reportsFile(recordPath), numbered as unknown as Record<string, unknown>);
 	return numbered;
 }
 
@@ -103,7 +124,7 @@ export { channelFile } from "../config/paths.ts";
 export function appendChannel(recordPath: string, mailbox: string, entry: Omit<ChannelEntry, "id">): ChannelEntry {
 	const existing = readChannelLog(recordPath, mailbox);
 	const numbered: ChannelEntry = { id: `m${existing.length + 1}`, ...entry };
-	appendJsonl(channelFile(recordPath, mailbox), numbered as unknown as Record<string, unknown>);
+	appendRecord(recordPath, channelFile(recordPath, mailbox), numbered as unknown as Record<string, unknown>);
 	return numbered;
 }
 
@@ -170,7 +191,7 @@ export function appendTask(recordPath: string, entry: TaskEvent): void {
 	// appends are synchronous there, so replay-then-append mints an id without
 	// racing another writer — the same single-process assumption as the report
 	// and channel logs. Nothing here coordinates two processes on one record.
-	appendJsonl(tasksFile(recordPath), entry as unknown as Record<string, unknown>);
+	appendRecord(recordPath, tasksFile(recordPath), entry as unknown as Record<string, unknown>);
 }
 
 /** Every task event in the log, in file order; filtered to one member when named. */
@@ -288,7 +309,7 @@ export interface CompositionEntry {
 }
 
 export function appendComposition(recordPath: string, entry: CompositionEntry): void {
-	appendJsonl(compositionFile(recordPath), entry as unknown as Record<string, unknown>);
+	appendRecord(recordPath, compositionFile(recordPath), entry as unknown as Record<string, unknown>);
 }
 
 export function readComposition(recordPath: string): CompositionEntry[] {
@@ -319,11 +340,11 @@ export interface AskRecordEntry extends Partial<ResolutionEntry> {
 }
 
 export function appendAsk(recordPath: string, entry: AskEntry): void {
-	appendJsonl(asksFile(recordPath), { type: "ask", ...entry } as unknown as Record<string, unknown>);
+	appendRecord(recordPath, asksFile(recordPath), { type: "ask", ...entry } as unknown as Record<string, unknown>);
 }
 
 export function appendResolution(recordPath: string, entry: ResolutionEntry): void {
-	appendJsonl(asksFile(recordPath), { type: "resolution", ...entry } as unknown as Record<string, unknown>);
+	appendRecord(recordPath, asksFile(recordPath), { type: "resolution", ...entry } as unknown as Record<string, unknown>);
 }
 
 export function readAskLog(recordPath: string): Array<{ ask?: AskEntry; resolution?: ResolutionEntry }> {

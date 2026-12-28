@@ -2,12 +2,16 @@
  * The fleet: convene, observe, message, dissolve.
  *
  * Each member is a full child session created in-process through the pi
- * SDK — in-memory session manager, the tool allowlist from the agent
+ * SDK — its session file under the team record, the tool allowlist from the agent
  * file, the crewman tools, and one model drawn at convening (never per
  * message, so a member's context and prompt cache stay warm across
  * follow-ups). The constitutional introduction is assembled here, in
  * code, single-sourced: it must not be possible for an agent file to
  * forget it or opt out.
+ *
+ * What the fleet holds in memory is journaled (fleet/journal.ts) by
+ * `checkpoint`, which appends whatever changed since the last one. Input is
+ * checkpointed before it is handed to a session.
  *
  * The channel repository is the convene call's wiring: mailbox
  * definitions are preamble templates without endpoints, and every
@@ -21,9 +25,12 @@ import {
 	type AgentSession,
 	type AgentSessionEvent,
 	type ExtensionToolContext,
-	SessionManager,
+	type SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type {
 	Ack,
 	AddMemberInput,
@@ -48,10 +55,11 @@ import { validateSpec, type SpecDef } from "../config/spec.ts";
 import { drawForSpec, type Candidate } from "../matching/matcher.ts";
 import type { EvidenceStore } from "../matching/evidence.ts";
 import type { Overrides } from "../matching/overrides.ts";
-import { recordDir } from "../config/paths.ts";
+import { createJournal, type Change, type Origin, type QueuedMessage, type TeamJournal } from "./journal.ts";
+import { newMemberSession } from "./member-session.ts";
 import { NotGitError, WorktreeManager, worktreesReport, type Placement } from "./worktrees.ts";
 import { crewmanTools, type CrewHooks, type DeliveryDisposition, type SendReceipt } from "./crewman.ts";
-import { appendAsk, appendChannel, appendComposition, appendReport, appendResolution, askResolution, ensureRecord, memberTasks as replayMemberTasks, pendingAsks, readReports, type MemberTaskList } from "./record.ts";
+import { appendAsk, appendChannel, appendComposition, appendReport, appendResolution, askResolution, memberTasks as replayMemberTasks, pendingAsks, readReports, watchAppends, type MemberTaskList } from "./record.ts";
 
 /** Set around child session creation; quartermaster.ts stays inert under it. */
 export const CHILD_MARKER = "QM_CHILD";
@@ -96,6 +104,15 @@ interface FleetMember {
 	/** Steers delivered into the current run window; reset when a run settles. */
 	steersInRun?: number;
 	session?: AgentSession;
+	/** The session's file under the record; absent for a failed spawn. */
+	manager?: SessionManager;
+	/** The effective tool allowlist. */
+	tools?: string[];
+	/** The task it was convened or added with. */
+	task?: string;
+	/** Last sampled leaf of the session file and HEAD of the worktree. */
+	entryId?: string | null;
+	headSha?: string | null;
 	state: MemberStatus["state"];
 	note?: string;
 	addedAt?: number;
@@ -111,7 +128,9 @@ interface FleetMember {
 	 * so it is in the first model call); a "followUp" waits for the run to
 	 * settle.
 	 */
-	pendingDelivery: Array<{ text: string; mode?: "steer" | "followUp" }>;
+	pendingDelivery: QueuedMessage[];
+	/** Input handed to the session and not yet seen in its transcript. */
+	inFlight?: QueuedMessage[];
 	/**
 	 * Channel changes since the member last heard from the engine, delivered
 	 * for free as a preface to its next incoming message (an unstarted member
@@ -174,8 +193,14 @@ export class Fleet {
 	private trees: WorktreeManager;
 	/** The project's worktrees.jsonc declares setup or copy, but the project is not trusted: they are skipped. */
 	private untrustedSetup: boolean;
-	/** Reports the quartermaster has read (read_channel "reports"); the rest are "unread". */
-	private reportsSeen = 0;
+	/** Ids of the reports read_channel "reports" returned; the rest are "unread". */
+	private reportsSeen = new Set<string>();
+	private journal?: TeamJournal;
+	/** What the journal last said, per subject: only changes are appended. */
+	private journaled = new Map<string, string>();
+	/** Why the journal stopped; once set, no new work is dispatched. */
+	private journalFault?: string;
+	private unwatchRecord?: () => void;
 
 	constructor(
 		private ctx: ExtensionToolContext,
@@ -238,11 +263,10 @@ export class Fleet {
 
 		const starts: Array<{ member: FleetMember; task: string }> = [];
 
-		// Members first: the channel wiring references them.
-		this.teamId = `t${Date.now().toString(36)}`;
-		this.recordPath = recordDir(this.teamId);
-		ensureRecord(this.recordPath);
+		// The journal exists before any worktree or session does.
+		this.openJournal();
 
+		// Members first: the channel wiring references them.
 		for (const request of input.members) {
 			const resolved = this.resolveAgent(request.agent, request.name);
 			if (!resolved.ok) {
@@ -255,7 +279,10 @@ export class Fleet {
 				continue;
 			}
 			const member = await this.spawnMember(agent, request.spec, request, warnings, false, request.model);
+			const spawned = this.members.get(agent.name);
+			if (spawned) spawned.task = request.task?.trim() ?? "";
 			if (member) starts.push({ member, task: request.task?.trim() ?? "" });
+			this.checkpoint();
 		}
 
 		// The convene wiring is the single authority for endpoints. A channel
@@ -265,14 +292,127 @@ export class Fleet {
 			warnings.push(...this.openChannel(wiring, this.isMultiWired(wiring.name, mailboxes)));
 		}
 
+		this.checkpoint();
 		// Runs begin only now: a member's standing instructions list the
 		// team and the channels, which exist only once everyone is drawn.
 		for (const { member, task } of starts) {
 			this.logAdded(member, "convene");
 			if (task !== "") this.startMember(member, task);
 		}
+		this.checkpoint();
 
 		return this.status(warnings);
+	}
+
+	private openJournal(): void {
+		const cwd = this.ctx.cwd ?? process.cwd();
+		const session = this.ctx.sessionManager;
+		const leaf = session?.getLeafEntry?.();
+		const origin: Origin = {
+			sessionId: session?.getSessionId?.(),
+			sessionFile: session?.getSessionFile?.(),
+			nodeId: leaf?.id ?? null,
+			nodeTimestamp: leaf?.timestamp,
+			parentSession: session?.getHeader?.()?.parentSession,
+		};
+		// Synchronous, so the team counts as convened before anything is awaited.
+		const journal = createJournal({ cwd, repoRoot: gitLine(cwd, "--show-toplevel") ?? undefined, origin });
+		this.journal = journal;
+		this.teamId = journal.teamId;
+		this.recordPath = journal.recordPath;
+		this.journaled.clear();
+		this.journalFault = undefined;
+		this.reportsSeen.clear();
+		this.unwatchRecord = watchAppends(journal.recordPath, (file, endByte) =>
+			this.journalAppend({ type: "log_appended", file: file.split(path.sep).join("/"), endByte }),
+		);
+	}
+
+	/** Append one change; a failure stops the team from taking new work rather than throwing into a run. */
+	private journalAppend(change: Change): void {
+		if (!this.journal || this.journalFault) return;
+		try {
+			this.journal.append(change);
+		} catch (err) {
+			// Set first: filing the report below appends to a record log.
+			this.journalFault = `the team journal could not be written (${String(err)}); no new work is dispatched`;
+			try {
+				appendReport(this.recordPath!, { ts: Date.now(), member: "quartermaster", status: "error", summary: this.journalFault });
+			} catch {
+				// team_list still carries the fault.
+			}
+		}
+	}
+
+	/** Journal whatever changed in the roster, the wiring, the members and their inboxes. */
+	private checkpoint(): void {
+		if (!this.journal) return;
+		const record = (key: string, change: Change): void => {
+			const text = JSON.stringify(change);
+			if (this.journaled.get(key) === text) return;
+			this.journaled.set(key, text);
+			this.journalAppend(change);
+		};
+		// A member still being provisioned may yet be refused and vanish.
+		const members = [...this.members.values()].filter((m) => m.state !== "convening");
+		record("roster", {
+			type: "roster",
+			members: members.map((m) => ({
+				name: m.name,
+				agent: m.agent,
+				tools: m.tools,
+				spec: m.spec,
+				modelId: m.modelId,
+				modelSource: m.modelSource,
+				modelOverride: m.modelOverride,
+				task: m.task,
+				placement: m.placement,
+				treeReleased: m.treeReleased,
+				addedAt: m.addedAt,
+				removedAt: m.removedAt,
+				removedReason: m.removedReason,
+				sessionId: m.manager?.getSessionId(),
+				sessionFile: m.manager?.getSessionFile() && path.basename(m.manager.getSessionFile()!),
+			})),
+			channels: [...this.channels.values()].map((c) => ({
+				id: c.id,
+				name: c.name,
+				from: c.from,
+				to: c.to,
+				closed: c.closed === true,
+				description: c.template.description,
+				preamble: c.template.preamble,
+			})),
+		});
+		for (const m of members) {
+			record(`member:${m.name}`, {
+				type: "member",
+				name: m.name,
+				state: m.state,
+				note: m.note,
+				runs: m.runs ?? 0,
+				entryId: m.entryId ?? null,
+				headSha: m.headSha ?? null,
+			});
+			record(`inbox:${m.name}`, {
+				type: "inbox",
+				name: m.name,
+				pending: m.pendingDelivery,
+				inFlight: m.inFlight ?? [],
+				notices: m.notices,
+			});
+		}
+	}
+
+	/** Note where the member's transcript and branch stand now. */
+	private sample(member: FleetMember, opts: { head?: boolean } = {}): void {
+		const file = member.manager?.getSessionFile();
+		// An entry counts only once it is on disk: pi holds setup entries back.
+		member.entryId = file && fs.existsSync(file) ? member.manager!.getLeafId() : null;
+		const tree = member.placement;
+		if (opts.head && tree && tree.mode !== "shared" && !member.treeReleased) {
+			member.headSha = gitLine(tree.path, "--verify", "HEAD^{commit}");
+		}
 	}
 
 	/**
@@ -473,6 +613,7 @@ export class Fleet {
 
 			process.env[CHILD_MARKER] = "1";
 			let session: AgentSession;
+			let manager: SessionManager;
 			try {
 				// The SDK's tools allowlist filters custom tools too, so the
 				// crewman channels must be named in it explicitly. The agent
@@ -489,12 +630,15 @@ export class Fleet {
 				};
 				const tools = crewmanTools(member.name, this.recordPath!, hooks);
 				const allowlist = [...new Set([...(agent.tools ?? DEFAULT_TOOLS), ...tools.map((t) => t.name)])];
+				const cwd = placement?.cwd ?? this.ctx.cwd;
+				manager = newMemberSession(this.recordPath!, cwd);
+				member.tools = allowlist;
 				const created = await createAgentSession({
-					cwd: placement?.cwd ?? this.ctx.cwd,
+					cwd,
 					model,
 					tools: allowlist,
 					customTools: tools,
-					sessionManager: SessionManager.inMemory(),
+					sessionManager: manager,
 				});
 				session = created.session;
 			} catch (err) {
@@ -514,7 +658,9 @@ export class Fleet {
 			// task, its first message does. Its events are what will say how a
 			// run goes, so subscribe before it can start.
 			member.session = session;
+			member.manager = manager;
 			member.state = "unstarted";
+			this.sample(member, { head: true });
 			this.observe(member, session);
 			result = member;
 		});
@@ -544,6 +690,35 @@ export class Fleet {
 
 	private onSessionEvent(member: FleetMember, event: AgentSessionEvent): void {
 		if (member.state === "removed" || member.state === "dissolved") return;
+		this.followRun(member, event);
+		if (event.type === "message_end") {
+			// pi appends the message right after its listeners return.
+			queueMicrotask(() => {
+				if (member.state === "removed" || member.state === "dissolved") return;
+				if (event.message.role === "user") this.delivered(member, event.message.content);
+				this.sample(member);
+				this.checkpoint();
+			});
+			return;
+		}
+		const toolsRan = event.type === "tool_execution_end" || event.type === "turn_end" || event.type === "agent_settled";
+		if (toolsRan || event.type === "agent_start" || event.type === "compaction_end") {
+			this.sample(member, { head: toolsRan });
+			this.checkpoint();
+		}
+	}
+
+	/** The input is in the transcript: it is no longer in flight. */
+	private delivered(member: FleetMember, content: unknown): void {
+		const text =
+			typeof content === "string"
+				? content
+				: (content as Array<{ type: string; text?: string }>).map((c) => (c.type === "text" ? c.text : "")).join("");
+		const index = member.inFlight?.findIndex((m) => m.text === text) ?? -1;
+		if (index >= 0) member.inFlight!.splice(index, 1);
+	}
+
+	private followRun(member: FleetMember, event: AgentSessionEvent): void {
 		switch (event.type) {
 			case "agent_start": {
 				member.runs = (member.runs ?? 0) + 1;
@@ -557,11 +732,12 @@ export class Fleet {
 				// model call unless an input hook makes the queueing slow.
 				const steers = member.pendingDelivery.filter((m) => m.mode === "steer");
 				if (steers.length > 0) {
-					member.pendingDelivery = member.pendingDelivery.filter((m) => m.mode !== "steer");
 					for (const steer of steers) {
+						// One at a time, so each is always either pending or in flight.
+						member.pendingDelivery = member.pendingDelivery.filter((m) => m !== steer);
 						// A refused injection re-holds the steer rather than losing it.
 						const reholdSteer = () => member.pendingDelivery.unshift(steer);
-						this.dispatch(member, "delivery", steer.text, "steer", reholdSteer, reholdSteer);
+						this.dispatch(member, "delivery", steer, "steer", reholdSteer, reholdSteer);
 					}
 				}
 				return;
@@ -647,7 +823,7 @@ export class Fleet {
 			this.failRun(member, what, err instanceof Error ? err.message : String(err));
 			return;
 		}
-		void started.catch((err: unknown) => {
+		const refused = (err: unknown): void => {
 			(opts.closeAdmit ?? ((started: boolean) => this.endAdmit(member, started)))(false);
 			if (gone()) return;
 			const error = err instanceof Error ? err.message : String(err);
@@ -708,7 +884,14 @@ export class Fleet {
 				return;
 			}
 			this.failRun(member, what, error);
-		});
+		};
+		void started.then(
+			() => this.checkpoint(),
+			(err: unknown) => {
+				refused(err);
+				this.checkpoint();
+			},
+		);
 	}
 
 	/**
@@ -733,13 +916,30 @@ export class Fleet {
 	private dispatch(
 		member: FleetMember,
 		what: string,
-		text: string,
+		message: QueuedMessage,
 		behavior: "steer" | "followUp",
 		restore?: () => void,
 		requeue?: () => void,
 	): void {
 		const session = member.session;
 		if (!session) return;
+		const { text } = message;
+		// Journaled as in flight before the session can have it.
+		const flight: QueuedMessage = { ids: message.ids, text, mode: behavior };
+		(member.inFlight ??= []).push(flight);
+		this.checkpoint();
+		if (this.journalFault) {
+			member.inFlight = member.inFlight.filter((m) => m !== flight);
+			member.pendingDelivery.push({ ids: message.ids, text, mode: behavior });
+			member.note = this.journalFault;
+			return;
+		}
+		const unsent = (put?: () => void) =>
+			put &&
+			(() => {
+				member.inFlight = member.inFlight?.filter((m) => m !== flight);
+				put();
+			});
 		const runsAtDispatch = member.runs ?? 0;
 		// One admission, closed once: a refused start reports "started" first,
 		// then rejects, and closing twice would undercount the admissions.
@@ -760,14 +960,16 @@ export class Fleet {
 					preflightResult: (disposition) => {
 						closeAdmit(disposition === "started");
 						if (disposition !== "handled") return;
+						member.inFlight = member.inFlight?.filter((m) => m !== flight);
 						// Consumed without a run: a steer it carried never reached one,
 						// so its slot in the budget comes back.
 						if (behavior === "steer") member.steersInRun = Math.max(0, (member.steersInRun ?? 0) - 1);
 						this.heldSteersWithoutRun(member, what);
 					},
 				}),
-			{ restore, requeue, runsAtDispatch, input: text, closeAdmit, startedAdmit: () => started },
+			{ restore: unsent(restore), requeue: unsent(requeue), runsAtDispatch, input: text, closeAdmit, startedAdmit: () => started },
 		);
+		this.checkpoint();
 	}
 
 	/**
@@ -808,6 +1010,7 @@ export class Fleet {
 		// them and the quartermaster should know they are still waiting.
 		const stranded = member.pendingDelivery.length;
 		this.fileError(member, stranded > 0 ? `${member.note}; ${stranded} queued message(s) still undelivered` : member.note);
+		this.checkpoint();
 	}
 
 	/**
@@ -941,7 +1144,7 @@ export class Fleet {
 	}
 
 	/** Start a member's first run: standing instructions and channels, then the task. */
-	private startMember(member: FleetMember, task: string): void {
+	private startMember(member: FleetMember, task: string, ids = [`task:${member.name}`]): void {
 		if (!member.session) return;
 		// No optimistic "working": the run's own agent_start says when it began.
 		member.notices = [];
@@ -956,8 +1159,8 @@ export class Fleet {
 			team,
 			this.workspaceLines(member),
 		);
-		this.dispatch(member, "run", prompt, "followUp", undefined, () =>
-			member.pendingDelivery.unshift({ text: prompt, mode: "followUp" }),
+		this.dispatch(member, "run", { ids, text: prompt }, "followUp", undefined, () =>
+			member.pendingDelivery.unshift({ ids, text: prompt, mode: "followUp" }),
 		);
 	}
 
@@ -974,6 +1177,7 @@ export class Fleet {
 		if (!channel || channel.from !== member.name || !recipient || !recipient.session) {
 			return `no mailbox "${mailboxName}" is open for you to send through`;
 		}
+		if (this.journalFault) return `not sent: ${this.journalFault}`;
 
 		// Mailbox traffic joins the recipient's run by default: two crewmates
 		// talking across a task boundary spend a whole run per reply. `wait`
@@ -1037,6 +1241,7 @@ export class Fleet {
 		if (!member.session) {
 			return { ok: false, message: `${memberName} has no session (its spawn failed) — nothing was sent` };
 		}
+		if (this.journalFault) return { ok: false, message: `nothing was sent: ${this.journalFault}` };
 		const asSteer = steer && this.steerBudgetLeft(member) > 0;
 		const entry = appendChannel(this.recordPath!, "quartermaster", {
 			channel: "quartermaster",
@@ -1047,6 +1252,9 @@ export class Fleet {
 			...(asSteer ? { steer: true } : {}),
 		});
 		const delivery = this.deliver(member, "quartermaster", "quartermaster", memberName, body, steer ? "steer" : "followUp", entry.id);
+		if (this.journalFault) {
+			return { ok: false, message: `${entry.id} is logged but was not handed to ${memberName}: ${this.journalFault}` };
+		}
 		if (delivery === "undeliverable") {
 			return { ok: false, message: `${memberName} has no session (its spawn failed), so ${entry.id} was not delivered` };
 		}
@@ -1060,6 +1268,20 @@ export class Fleet {
 	}
 
 	private deliver(
+		recipient: FleetMember,
+		channel: string,
+		from: string,
+		to: string,
+		body: string,
+		behavior: "steer" | "followUp",
+		id?: string,
+	): DeliveryDisposition {
+		const disposition = this.route(recipient, channel, from, to, body, behavior, id);
+		this.checkpoint();
+		return disposition;
+	}
+
+	private route(
 		recipient: FleetMember,
 		channel: string,
 		from: string,
@@ -1106,6 +1328,7 @@ export class Fleet {
 			? `CHANNEL CHANGES since you last heard from the Quartermaster:\n${notices.map((n) => `- ${n}`).join("\n")}\n\n`
 			: "";
 		const text = `${preface}${framing}\n${body}`;
+		const ids = id ? [`${channel}:${id}`] : [];
 
 		// A steer never absorbs queued follow-ups and never waits behind them:
 		// it is explicitly overtaking them. A run takes a bounded number, so two
@@ -1116,11 +1339,11 @@ export class Fleet {
 			// and gives its budget slot back: a refused steer never reached a run.
 			const rehold = () => {
 				recipient.steersInRun = Math.max(0, (recipient.steersInRun ?? 0) - 1);
-				recipient.pendingDelivery.unshift({ text, mode: "steer" });
+				recipient.pendingDelivery.unshift({ ids, text, mode: "steer" });
 			};
 			if (recipient.state === "working") {
 				// The run is active: the session queues it for the next model call.
-				this.dispatch(recipient, "delivery", text, "steer", rehold, rehold);
+				this.dispatch(recipient, "delivery", { ids, text }, "steer", rehold, rehold);
 				return "steered";
 			}
 			if (recipient.preparing || recipient.state === "convening") {
@@ -1128,16 +1351,16 @@ export class Fleet {
 				// state is not "working" yet). Hold the steer in the engine's queue:
 				// agent_start injects it, and a refused or abandoned run counts it as
 				// undelivered instead of stranding it in the SDK.
-				recipient.pendingDelivery.push({ text, mode: "steer" });
+				recipient.pendingDelivery.push({ ids, text, mode: "steer" });
 				return "held";
 			}
 			if (recipient.state === "unstarted") {
 				// Nothing to steer yet: the first input starts the member.
-				this.startMember(recipient, text);
+				this.startMember(recipient, text, ids);
 				return "started";
 			}
 			// Idle or errored: the steer starts a run and is its first input.
-			this.dispatch(recipient, "delivery", text, "steer", rehold, rehold);
+			this.dispatch(recipient, "delivery", { ids, text }, "steer", rehold, rehold);
 			return "started";
 		}
 
@@ -1146,20 +1369,21 @@ export class Fleet {
 		const waiting = recipient.pendingDelivery.filter((m) => m.mode !== "steer");
 		if (waiting.length > 0) recipient.pendingDelivery = recipient.pendingDelivery.filter((m) => m.mode === "steer");
 		const outgoing = waiting.length > 0 ? [...waiting.map((m) => m.text), text].join("\n\n") : text;
+		const outgoingIds = [...waiting.flatMap((m) => m.ids ?? []), ...ids];
 		const restore = waiting.length > 0 ? () => recipient.pendingDelivery.unshift(...waiting) : undefined;
 		if (recipient.preparing || recipient.state === "working" || recipient.state === "convening") {
-			recipient.pendingDelivery.push({ text: outgoing, mode: "followUp" });
+			recipient.pendingDelivery.push({ ids: outgoingIds, text: outgoing, mode: "followUp" });
 			return "queued";
 		}
 		if (recipient.state === "unstarted") {
 			// First input starts the member.
-			this.startMember(recipient, outgoing);
+			this.startMember(recipient, outgoing, outgoingIds);
 			return "started";
 		}
 		// Idle or errored: a fresh run. On the SDK's ordering refusal the whole
 		// merged text is put back as one queued message, not just `waiting`.
-		this.dispatch(recipient, "delivery", outgoing, "followUp", restore, () =>
-			recipient.pendingDelivery.unshift({ text: outgoing, mode: "followUp" }),
+		this.dispatch(recipient, "delivery", { ids: outgoingIds, text: outgoing }, "followUp", restore, () =>
+			recipient.pendingDelivery.unshift({ ids: outgoingIds, text: outgoing, mode: "followUp" }),
 		);
 		return "started";
 	}
@@ -1189,7 +1413,7 @@ export class Fleet {
 			if (next.mode === "steer") member.steersInRun = Math.max(0, (member.steersInRun ?? 0) - 1);
 			member.pendingDelivery.unshift(next);
 		};
-		this.dispatch(member, "delivery", next.text, next.mode === "steer" ? "steer" : "followUp", putBack, putBack);
+		this.dispatch(member, "delivery", next, next.mode === "steer" ? "steer" : "followUp", putBack, putBack);
 	}
 
 	/**
@@ -1223,12 +1447,15 @@ export class Fleet {
 		const duplicate = this.duplicateWiring(wirings);
 		if (duplicate) return { ok: false, message: duplicate };
 
+		if (this.journalFault) return { ok: false, message: `${agent.name} was not added: ${this.journalFault}` };
+
 		const warnings: string[] = [];
 		const member = await this.spawnMember(agent, input.spec, input, warnings, true, input.model);
 		if (!member) {
 			return { ok: false, message: `${agent.name} was not added; the team is unchanged`, warnings };
 		}
 		member.addedAt = Date.now();
+		member.task = input.task?.trim() ?? "";
 		const before = new Set(this.channels.keys());
 		for (const wiring of wirings) {
 			warnings.push(...this.openChannel(wiring, this.isMultiWired(wiring.name, wirings)));
@@ -1236,9 +1463,11 @@ export class Fleet {
 		for (const channel of this.channels.values()) {
 			if (!before.has(channel.id)) this.noteChannel(channel, "opened");
 		}
+		this.checkpoint();
 		this.logAdded(member, "add_member");
 		const task = input.task?.trim() ?? "";
 		if (task !== "") this.startMember(member, task);
+		this.checkpoint();
 		return {
 			ok: true,
 			// Several draws can raise the same note; one line each.
@@ -1265,6 +1494,7 @@ export class Fleet {
 		const channel = revived && !revived.closed ? revived : [...this.channels.values()].find((c) => !before.has(c.id));
 		if (!channel) return { ok: false, message: `mailbox not opened: ${warnings.join("; ") || "unknown reason"}` };
 		this.noteChannel(channel, "opened");
+		this.checkpoint();
 		appendComposition(this.recordPath!, {
 			type: "channel_opened",
 			ts: Date.now(),
@@ -1305,6 +1535,7 @@ export class Fleet {
 		if (channel.closed) return { ok: false, message: `${channel.id} is already closed` };
 		channel.closed = true;
 		this.noteChannel(channel, "closed");
+		this.checkpoint();
 		appendComposition(this.recordPath!, {
 			type: "channel_closed",
 			ts: Date.now(),
@@ -1375,6 +1606,8 @@ export class Fleet {
 		const dropped = member.pendingDelivery.length;
 		const interruptedRun = busy;
 		member.pendingDelivery = [];
+		member.inFlight = [];
+		this.checkpoint();
 		const warnings: string[] = [];
 		if (dropped > 0) {
 			warnings.push(`${dropped} queued message(s) to ${member.name} were dropped with it`);
@@ -1400,7 +1633,11 @@ export class Fleet {
 			if (channel.from === member.name || channel.to === member.name) channel.closed = true;
 		}
 		// Its tree goes with it unless it holds uncommitted work or commits, which are kept.
+		// Its last position, read after the abort and while the tree is still there.
+		this.sample(member, { head: true });
+		this.checkpoint();
 		warnings.push(...(await this.releaseTree(member)));
+		this.checkpoint();
 		const rating = this.memberForRating(member.name);
 		appendComposition(this.recordPath!, {
 			type: "removed",
@@ -1571,15 +1808,18 @@ export class Fleet {
 			members,
 			openMailboxes: [...this.channels.values()].filter((c) => !c.closed).map((c) => `${c.id} (${c.from} -> ${c.to})`),
 			pendingAsks: this.recordPath ? pendingAsks(this.recordPath).length : 0,
-			unreadReports: this.recordPath ? Math.max(0, readReports(this.recordPath).length - this.reportsSeen) : 0,
+			unreadReports: this.recordPath ? readReports(this.recordPath).filter((r) => !this.reportsSeen.has(r.id)).length : 0,
 			// The same warning from several members (an exclusion note, say) is one warning.
-			warnings: [...new Set(extraWarnings)],
+			warnings: [...new Set(this.journalFault ? [this.journalFault, ...extraWarnings] : extraWarnings)],
 		};
 	}
 
-	/** The quartermaster has read the reports so far; "unread" counts only newer ones. */
-	markReportsRead(): void {
-		if (this.recordPath) this.reportsSeen = readReports(this.recordPath).length;
+	/** The quartermaster was shown these reports; every other one stays unread. */
+	markReportsRead(ids: string[]): void {
+		const unseen = ids.filter((id) => !this.reportsSeen.has(id));
+		if (unseen.length === 0) return;
+		for (const id of unseen) this.reportsSeen.add(id);
+		this.journalAppend({ type: "reports_read", ids: unseen });
 	}
 
 	/**
@@ -1645,6 +1885,8 @@ export class Fleet {
 			if (member.pendingDelivery.length > 0) {
 				warnings.push(`${member.pendingDelivery.length} queued message(s) to ${member.name} were dropped with the team`);
 			}
+			// Before the trees go: this is the last chance to read where each stood.
+			this.sample(member, { head: true });
 			if (member.session) {
 				try {
 					member.session.dispose();
@@ -1655,6 +1897,14 @@ export class Fleet {
 			member.session = undefined;
 			member.state = "dissolved";
 		}
+		// The tombstone goes down before anything is destroyed. It is terminal, so
+		// what the cleanup below does is not journaled.
+		this.checkpoint();
+		this.journalAppend({ type: "dissolved" });
+		if (this.journalFault) warnings.push(`the journal may not show this team as dissolved: ${this.journalFault}`);
+		this.unwatchRecord?.();
+		this.unwatchRecord = undefined;
+		this.journal = undefined;
 		// Trees after every session is down. Removed members already released theirs.
 		for (const member of this.members.values()) {
 			if (member.placement?.mode !== "per-member" || member.treeReleased) continue;
@@ -1673,6 +1923,15 @@ export class Fleet {
 		this.recordPath = undefined;
 		this.channels.clear();
 		return dissolved;
+	}
+}
+
+/** One line of `git rev-parse`, or null outside a repository or without a commit. */
+function gitLine(cwd: string, ...args: string[]): string | null {
+	try {
+		return execFileSync("git", ["-C", cwd, "rev-parse", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+	} catch {
+		return null;
 	}
 }
 

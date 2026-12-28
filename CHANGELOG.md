@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 ### Added
+- Team journal and persisted member sessions, the first step of durable
+  teams (#72). Each team record now holds `journal.jsonl`, an append-only
+  history from which the team at any revision can be replayed, and the
+  members' transcripts as pi session files under `sessions/`, outside the
+  project's `/resume` list. Nothing restores a team yet. `scripts/smoke-journal.ts`
+  and `scripts/smoke-member-sessions.ts` cover them.
 - `teamwork-human-tasks` skill and `draw_tasks` tool (#70). A light
   companion to `team-strategy-assessment` makes offering the user work the
   default on every task, unless it is in a rush. When the user accepts,
@@ -17,6 +23,13 @@
   suit a human, how to hand one over (short brief, the main checkout is
   the human's, the task waits on them), and how to review their work with
   one remediation per review.
+
+
+### Fixed
+- `read_channel "reports"` marks as read only the reports it returned; a
+  tailed read no longer hides older ones (#72).
+- A second `convene_team` is refused instead of silently replacing the live
+  team (#72).
 
 ## [0.6.0]
 ### Added

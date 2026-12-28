@@ -1133,7 +1133,7 @@ void scoutS;
 	appendReport(record, { ts: Date.now(), member: "scout", status: "complete", summary: "x" });
 	appendReport(record, { ts: Date.now(), member: "scout", status: "complete", summary: "y" });
 	const unreadBefore = fleet.status().unreadReports;
-	fleet.markReportsRead();
+	fleet.markReportsRead(readReports(record).map((r) => r.id));
 	ok("unread counts drop to zero once reports are read", unreadBefore >= 2 && fleet.status().unreadReports === 0);
 	appendReport(record, { ts: Date.now(), member: "scout", status: "complete", summary: "z" });
 	ok("and count only newer ones afterwards", fleet.status().unreadReports === 1);

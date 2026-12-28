@@ -227,15 +227,14 @@ export interface TeamStatus {
 		/** The session it belongs to, file or else id. */
 		session?: string;
 	}>;
-	/** Teams on disk, neither dissolved nor running here, that belong to this history. */
+	/** What revive_team can bring back where the session stands, the default first. */
 	stored?: Array<{
 		teamId: string;
 		members: Array<{ name: string; state: MemberStatus["state"] }>;
-		/** `here` can be revived where the session stands; `related` cannot yet. */
-		standing: "here" | "related";
-		/** Set when another live pi process runs it. */
+		/** `revive` brings the team itself back; `copy` makes a new one as it was here. */
+		kind: "revive" | "copy";
+		/** Set when another live pi process runs it (a `revive` is then refused). */
 		pid?: number;
-		session?: string;
 	}>;
 	/** Configured agents and mailboxes; present when no team is convened. */
 	available?: AvailableConfig;

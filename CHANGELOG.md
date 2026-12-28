@@ -22,8 +22,13 @@
   members idle on their models with their own tools, nothing run or resent.
   A vanished worktree is checked out again from its branch.
   `dissolve_team` with a `teamId` also ends a dead team. `worktrees` prune now
-  keeps the trees of every team that is not dissolved. Copies for earlier
-  points and forks are not there yet. `scripts/smoke-revive.ts` covers it.
+  keeps the trees of every team that is not dissolved. `scripts/smoke-revive.ts`
+  covers it.
+- Copies from earlier points and forks, the last step of durable teams (#72).
+  From an earlier entry of the session tree, or a fork, `revive_team` makes a
+  new team holding the source as it was there: logs and transcripts cut at
+  that point, new branches from the commits recorded then, no uncommitted
+  changes, the source untouched. `scripts/smoke-copies.ts` covers it.
 - `teamwork-human-tasks` skill and `draw_tasks` tool (#70). A light
   companion to `team-strategy-assessment` makes offering the user work the
   default on every task, unless it is in a rush. When the user accepts,

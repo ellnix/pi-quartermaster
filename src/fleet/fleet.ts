@@ -25,7 +25,7 @@ import {
 	type AgentSession,
 	type AgentSessionEvent,
 	type ExtensionToolContext,
-	type SessionManager,
+	SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { execFileSync } from "node:child_process";
@@ -58,6 +58,7 @@ import { createJournal, reopenJournal, type Change, type Origin, type QueuedMess
 import { newMemberSession, openMemberSession } from "./member-session.ts";
 import { claimTeam } from "./owner.ts";
 import type { TeamOwner } from "./registry.ts";
+import { memberSessionsDir } from "../config/paths.ts";
 import { NotGitError, WorktreeManager, type Placement } from "./worktrees.ts";
 import { crewmanTools, type CrewHooks, type DeliveryDisposition, type ReportEntry, type SendReceipt } from "./crewman.ts";
 import { appendAsk, appendChannel, appendComposition, appendReport, appendResolution, askResolution, memberTasks as replayMemberTasks, pendingAsks, readReports, watchAppends, type MemberTaskList } from "./record.ts";
@@ -164,8 +165,8 @@ interface OpenChannel {
 /** Tools a member gets when its agent file grants none: read-only. */
 const DEFAULT_TOOLS = ["read", "ls", "find", "grep"];
 
-/** A revived member's note until it runs again. */
-const INTERRUPTED = "interrupted mid-run when pi quit — message it to continue";
+/** A revived or copied member's note until it runs again. */
+const INTERRUPTED = "interrupted mid-run — message it to continue";
 
 /**
  * Steering messages one run may take before further steers are queued as
@@ -206,6 +207,8 @@ export class Fleet {
 	private journaled = new Map<string, string>();
 	/** Set while members are being rebuilt: a partial roster must not be journaled. */
 	private restoring = false;
+	/** Set on a copy: the team it was made from. */
+	copyOf?: string;
 	/** Why the journal stopped; the team works on, and team_list says so. */
 	private journalFault?: string;
 	private unwatchRecord?: () => void;
@@ -323,20 +326,25 @@ export class Fleet {
 
 	private openJournal(): void {
 		const cwd = this.ctx.cwd ?? process.cwd();
+		const origin = this.sessionOrigin();
+		// Synchronous, so the team counts as convened before anything is awaited.
+		const journal = createJournal({ cwd, repoRoot: gitLine(cwd, "--show-toplevel") ?? undefined, origin });
+		this.reportsSeen.clear();
+		this.owner = { sessionId: origin.sessionId, sessionFile: origin.sessionFile, nodeId: origin.nodeId };
+		this.takeOver(journal);
+	}
+
+	/** Where the quartermaster's session stands now. */
+	private sessionOrigin(): Origin {
 		const session = this.ctx.sessionManager;
 		const leaf = session?.getLeafEntry?.();
-		const origin: Origin = {
+		return {
 			sessionId: session?.getSessionId?.(),
 			sessionFile: session?.getSessionFile?.(),
 			nodeId: leaf?.id ?? null,
 			nodeTimestamp: leaf?.timestamp,
 			parentSession: session?.getHeader?.()?.parentSession,
 		};
-		// Synchronous, so the team counts as convened before anything is awaited.
-		const journal = createJournal({ cwd, repoRoot: gitLine(cwd, "--show-toplevel") ?? undefined, origin });
-		this.reportsSeen.clear();
-		this.owner = { sessionId: origin.sessionId, sessionFile: origin.sessionFile, nodeId: origin.nodeId };
-		this.takeOver(journal);
 	}
 
 	/** Own a team and write its journal from here on. */
@@ -739,13 +747,20 @@ export class Fleet {
 		this.restoring = true;
 		this.owner = { sessionId: team.reached.sessionId, sessionFile: team.created.origin.sessionFile, nodeId: team.reached.nodeId };
 		this.takeOver(journal);
+		await this.install(team, "denied: pi quit while this ask was waiting", warnings);
+		return warnings;
+	}
+
+	/** Build the members and wiring of a revision into this fleet; `restoring` is set. */
+	private async install(team: Revision, askNote: string, warnings: string[]): Promise<void> {
+		this.copyOf = team.created.source?.teamId;
 		this.reportsSeen = new Set(team.reportsRead);
 		for (const c of team.channels) {
 			const template = { name: c.name, description: c.description, preamble: c.preamble, source: "user" as const, filePath: "" };
 			this.channels.set(c.id, { id: c.id, name: c.name, template, from: c.from, to: c.to, closed: c.closed });
 		}
 		for (const saved of team.members) this.members.set(saved.name, restoredMember(saved));
-		this.denyPendingAsks("denied: pi quit while this ask was waiting");
+		this.denyPendingAsks(askNote);
 		try {
 			// Roster order is spawn order, so a tree's owner comes before the members attached to it.
 			for (const saved of team.members) await this.reopen(this.members.get(saved.name)!, saved, team.created.cwd, warnings);
@@ -753,7 +768,117 @@ export class Fleet {
 			this.restoring = false;
 		}
 		this.checkpoint();
+	}
+
+	/**
+	 * Make this fleet a copy of a team as it was at `source`: a new record with
+	 * the logs cut there, each transcript branched at its entry, and new
+	 * branches from the commits recorded then. The source is only read. The
+	 * team counts as convened from the moment this is called.
+	 */
+	async copy(sourceRecord: string, source: Revision): Promise<string[]> {
+		const warnings: string[] = [];
+		const cwd = fs.existsSync(source.created.cwd) ? source.created.cwd : this.ctx.cwd;
+		this.trees = new WorktreeManager(cwd, this.trees.config);
+		const origin = this.sessionOrigin();
+		const info = {
+			cwd,
+			repoRoot: gitLine(cwd, "--show-toplevel") ?? undefined,
+			origin,
+			source: { teamId: source.created.teamId, seq: source.seq },
+		};
+		const journal = createJournal(info);
+		this.restoring = true;
+		this.owner = { sessionId: origin.sessionId, sessionFile: origin.sessionFile, nodeId: origin.nodeId };
+		this.takeOver(journal);
+		const members: RevisionMember[] = [];
+		try {
+			// Each log as long as it was then.
+			for (const [file, length] of Object.entries(source.logs)) {
+				const target = path.join(journal.recordPath, file);
+				fs.mkdirSync(path.dirname(target), { recursive: true });
+				const content = fs.readFileSync(path.join(sourceRecord, file)).subarray(0, length);
+				fs.writeFileSync(target, content);
+				this.journalAppend({ type: "log_appended", file, endByte: content.length });
+			}
+			this.journalAppend({ type: "reports_read", ids: source.reportsRead });
+			for (const saved of source.members) members.push(await this.copyMember(sourceRecord, saved, members, cwd, warnings));
+		} catch (err) {
+			this.restoring = false;
+			throw err;
+		}
+		const team = { ...source, members, created: { teamId: journal.teamId, ...info } };
+		await this.install(team, "denied: the team was copied while this ask was waiting", warnings);
 		return warnings;
+	}
+
+	/** One member of a revision, given its own tree and transcript in this team's record. */
+	private async copyMember(
+		sourceRecord: string,
+		saved: RevisionMember,
+		copied: RevisionMember[],
+		teamCwd: string,
+		warnings: string[],
+	): Promise<RevisionMember> {
+		// Its earlier work was the source's: nothing to rate until it runs again.
+		const member: RevisionMember = { ...structuredClone(saved), runs: 0, sessionId: undefined, sessionFile: undefined, entryId: null };
+		const tree = saved.placement;
+		// A placement names a directory on disk: none of the source's may stay,
+		// or ending the copy would remove it.
+		member.placement = undefined;
+		member.treeReleased = undefined;
+		if (member.state === "removed") return member;
+		try {
+			if (tree?.mode === "per-member" && !saved.treeReleased) {
+				member.placement = await this.copyTree(member, saved, warnings);
+			} else if (tree?.mode === "attach") {
+				const owner = copied.find((m) => m.name === tree.attachedTo)?.placement;
+				if (owner?.mode !== "per-member") throw new Error(`${tree.attachedTo}'s worktree was not copied`);
+				member.placement = { ...owner, mode: "attach", attachedTo: tree.attachedTo, provisioned: undefined };
+				member.notices.push(`You are now attached to ${owner.path} (branch ${owner.branch}); paths you saw earlier belong to another copy of this team.`);
+			}
+			if (!saved.sessionFile) return member;
+			const cwd = member.placement && member.placement.mode !== "shared" ? member.placement.cwd : teamCwd;
+			if (!saved.entryId) {
+				// Nothing on disk to branch: the name only says it had a session.
+				member.sessionFile = saved.sessionFile;
+				return member;
+			}
+			const from = path.join(memberSessionsDir(sourceRecord), saved.sessionFile);
+			if (!fs.existsSync(from)) throw new Error(`no member session at ${from}`);
+			// pi writes the branch into the directory given here; the source file is left as it is.
+			const manager = SessionManager.open(from, memberSessionsDir(this.recordPath!), cwd);
+			const file = manager.createBranchedSession(saved.entryId)!;
+			member.sessionFile = path.basename(file);
+			member.sessionId = manager.getSessionId();
+			member.entryId = manager.getLeafId();
+		} catch (err) {
+			warnings.push(`${member.name} could not be copied: ${String(err)}`);
+			// A tree already made is the copy's own, and goes when the copy does.
+			return { ...member, state: "error", note: `not copied: ${String(err)}`, sessionFile: undefined };
+		}
+		return member;
+	}
+
+	/** A new branch for a copied member, from the commit its branch was on. */
+	private async copyTree(member: RevisionMember, saved: RevisionMember, warnings: string[]): Promise<Placement> {
+		const tree = saved.placement!;
+		const recorded = saved.headSha ? await this.trees.commit(saved.headSha) : undefined;
+		const base = tree.base ? await this.trees.commit(tree.base) : undefined;
+		const commit = recorded ?? base ?? (await this.trees.commit("HEAD"));
+		if (!commit) throw new Error("the repository has no commit to branch from");
+		const placement = await this.trees.create(this.teamId!, saved.name, { commit, base: base ?? commit });
+		member.headSha = commit;
+		member.notices.push(
+			`This team is a copy. Your worktree is now ${placement.path} on branch ${placement.branch}, started from ${commit}. ` +
+				`Paths you saw earlier (${tree.path}) belong to the original: do not touch them. Changes not committed there were not carried over.`,
+		);
+		if (saved.headSha && !recorded) {
+			const gap = `commit ${saved.headSha} is gone, so ${saved.name}'s branch starts from ${commit} (${base ? "its original base" : "current HEAD"})`;
+			warnings.push(gap);
+			member.notices.push(`Note: ${gap}. Look for your work (git reflog, git log --all); without a shell, report what is missing.`);
+		}
+		return placement;
 	}
 
 	/** Give a restored member its session back; on failure it stays, in error, with the reason. */

@@ -228,27 +228,13 @@ ok("session start offers the dead team", offered()!.includes(teamId) && offered(
 ok("and revives nothing by itself", fleets().length === 0 && seen.length === 0);
 const listed = await tool("team_list");
 ok("team_list offers it", listed.includes("No team is attached here") && listed.includes(teamId) && listed.includes("revive_team brings it back"));
-ok("refusals point to the revive", (await tool("message_member", { member: "writer", body: "x" })).includes("can be revived"));
+ok("refusals point to the revive", (await tool("message_member", { member: "writer", body: "x" })).includes("revive_team can bring one back"));
 
 await tool("worktrees", { prune: true, all: true, discardDirty: true });
 ok("prune keeps a dead team's trees", fs.existsSync(path.join(tree, "dirty.txt")));
 await tool("worktrees", { prune: true, team: teamId, discardDirty: true });
 ok("even when named", fs.existsSync(tree));
 ok("and drops no other missing registration", git(repo, "worktree", "list", "--porcelain").includes(away));
-
-// Elsewhere in the history: copies are a later step.
-const home = runtime.session.sessionFile!;
-const tip = sm().getLeafId()!;
-const convened = sm().getBranch().find((e: any) => e.type === "message" && e.message.role === "toolResult" && e.message.toolName === "convene_team")!;
-await runtime.session.navigateTree(convened.id);
-ok("an earlier point says copies are not supported yet", (await tool("team_list")).includes("copies for earlier nodes and forks are not supported yet"));
-ok("and revive refuses there", (await tool("revive_team")).includes("step 4"));
-await runtime.session.navigateTree(tip);
-await runtime.fork(sm().getLeafId()!, { position: "at" });
-ok("so does a fork", (await tool("revive_team")).includes("step 4") && fleets().length === 0);
-await runtime.switchSession(home);
-// Resuming lands on the last entry written, the side branch above.
-await runtime.session.navigateTree(tip);
 
 const revived = await tool("revive_team");
 let team = fleets()[0];
@@ -297,7 +283,7 @@ await runtime.dispose();
 	const result = await elsewhere.tool("dissolve_team", { teamId: second.teamId });
 	ok("a dead team dissolves by id", replay(readJournal(second.record)).dissolved && pendingAsks(second.record).length === 0 && fleets().length === 0);
 	ok("keeping uncommitted work, and saying so", fs.existsSync(secondTree) && result.includes("uncommitted changes"));
-	ok("after which there is nothing to revive", (await elsewhere.tool("revive_team", { teamId: second.teamId })).includes("unknown or dissolved"));
+	ok("after which there is nothing to revive", (await elsewhere.tool("revive_team", { teamId: second.teamId })).includes("no team " + second.teamId));
 	await elsewhere.tool("worktrees", { prune: true, all: true, discardDirty: true });
 	ok("and its trees can be pruned", !fs.existsSync(secondTree));
 	await elsewhere.runtime.dispose();

@@ -129,7 +129,12 @@ export class WorktreeManager {
 	 * untracked files, run setup. Throws if the cwd is not in a repository
 	 * (callers decide the fallback) or on any failure, having cleaned up.
 	 */
-	async create(teamId: string, member: string): Promise<Placement & { branch: string; base: string }> {
+	async create(
+		teamId: string,
+		member: string,
+		/** Where a copy starts: its branch begins at `commit`, its work is counted from `base`. */
+		from?: { commit: string; base: string },
+	): Promise<Placement & { branch: string; base: string }> {
 		const info = await repoInfo(this.cwd);
 		if (!info) throw new NotGitError(this.cwd);
 
@@ -142,7 +147,7 @@ export class WorktreeManager {
 		if (await this.branchExists(info.toplevel, branch)) {
 			throw new GitError(`branch ${branch} already exists — refusing to reuse it (delete it, or use another member name)`);
 		}
-		const base = (await git(info.toplevel, ["rev-parse", "--verify", `${this.config.base ?? "HEAD"}^{commit}`])).trim();
+		const base = from?.base ?? (await git(info.toplevel, ["rev-parse", "--verify", `${this.config.base ?? "HEAD"}^{commit}`])).trim();
 
 		const parent = {
 			agent: () => {
@@ -159,7 +164,7 @@ export class WorktreeManager {
 		if (this.config.location === "repo") await this.excludeFromRepo(info.toplevel);
 		fs.mkdirSync(path.dirname(dir), { recursive: true });
 
-		await git(info.toplevel, ["worktree", "add", "-b", branch, dir, base]);
+		await git(info.toplevel, ["worktree", "add", "-b", branch, dir, from?.commit ?? base]);
 		const placement = {
 			mode: "per-member" as const,
 			path: dir,
@@ -185,6 +190,15 @@ export class WorktreeManager {
 		for (const command of this.config.setup) {
 			await runSetup(command, dir, this.config.setupTimeoutMs);
 			done.setup.push(command);
+		}
+	}
+
+	/** The commit a ref names, or undefined when the repository no longer has it. */
+	async commit(ref: string): Promise<string | undefined> {
+		try {
+			return (await git(this.cwd, ["rev-parse", "--verify", `${ref}^{commit}`])).trim();
+		} catch {
+			return undefined;
 		}
 	}
 

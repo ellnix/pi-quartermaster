@@ -540,8 +540,8 @@ leaves the team dead but revivable (below). A second
 - A dead team is offered, in `team_list` and the footer status, where its
   session is current and the branch holds the entry it reached.
   `revive_team` brings it back in place: same id, record and worktrees,
-  unstaged work untouched. It is never revived unasked. Other points of the
-  history and forks are told that copies are not supported yet.
+  unstaged work untouched. It is never revived unasked. Other points get a
+  copy (below).
 - A worktree whose directory has vanished (deleted, or a reboot emptying a
   `tmp` location) is
   checked out again from its branch, with copy and setup rerun under the
@@ -559,6 +559,25 @@ leaves the team dead but revivable (below). A second
   worktrees as usual. Pruning keeps the trees of every team not dissolved,
   and no step runs a blanket `git worktree prune`, which would also drop the
   registrations of missing trees that are still wanted.
+
+**Copies from earlier points and forks** — `src/fleet/catalog.ts` (#72):
+
+- The session tree reads like history. The entry a team reached holds the
+  team; every earlier entry holds it as it was when the next one on the
+  team's way there was added (journal timestamps against entry timestamps);
+  a branch inherits that from where it split off, and a fork (entry ids are
+  kept) has nothing the team did after the fork was made. Entries before the
+  convene have no team, nor has any point at or after a dissolve.
+- There `revive_team` makes a copy under a new id, whether the source is
+  running, dead or dissolved later, and never writes to the source: the
+  journal replayed to that revision, the record logs cut at their length
+  then, each transcript branched (`createBranchedSession`) at its entry into
+  the new record, and each worktree a new branch from the recorded `HEAD`,
+  without uncommitted changes. A commit that has vanished is replaced by the
+  member's original base, else the current `HEAD`, and the member and
+  quartermaster are told. No git refs beyond member branches are made.
+- Ratings are global and are not rewound; a copied member counts no runs, so
+  earlier work is not rated twice.
 
 **Team journal and member sessions** — `src/fleet/journal.ts`,
 `src/fleet/member-session.ts`:

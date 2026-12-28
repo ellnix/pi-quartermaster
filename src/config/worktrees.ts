@@ -4,7 +4,7 @@
  * knowledge (`.pi/team/worktrees.jsonc`): the same declaration serves every
  * member and every session.
  *
- * Absent means the documented defaults: worktrees under the system temp dir,
+ * Absent means the documented defaults: worktrees under pi's agent dir,
  * from HEAD, with no setup and nothing copied. Every malformed value warns
  * and falls back to its default alone.
  *
@@ -28,8 +28,12 @@ export interface WorktreeConfig {
 	copy: string[];
 	/** Keep clean worktrees when the team dissolves (branches with commits are always kept). */
 	keepOnDissolve: boolean;
-	/** `tmp`: $TMPDIR/quartermaster/<team>/<member>; `repo`: <repo>/.quartermaster/worktrees/<team>/<member>. */
-	location: "tmp" | "repo";
+	/**
+	 * `agent`: <pi agent dir>/team/worktrees/<team>/<member>; `tmp`:
+	 * $TMPDIR/quartermaster/<team>/<member>, which a reboot may empty;
+	 * `repo`: <repo>/.quartermaster/worktrees/<team>/<member>.
+	 */
+	location: "agent" | "tmp" | "repo";
 	/**
 	 * `auto`: members that can write (edit/write grants) get their own worktree,
 	 * everyone else shares the user's tree. `shared`: isolation off unless an
@@ -46,7 +50,7 @@ export const DEFAULT_WORKTREES: WorktreeConfig = {
 	setup: [],
 	copy: [],
 	keepOnDissolve: false,
-	location: "tmp",
+	location: "agent",
 	default: "auto",
 	setupTimeoutMs: 10 * 60 * 1000,
 };
@@ -98,8 +102,8 @@ export function loadWorktreeConfig(cwd: string, warnings: DiscoveryWarning[]): W
 		else warnings.push({ file: filePath, message: "keepOnDissolve must be true or false — using false" });
 	}
 	if (obj.location !== undefined) {
-		if (obj.location === "tmp" || obj.location === "repo") config.location = obj.location;
-		else warnings.push({ file: filePath, message: 'location must be "tmp" or "repo" — using "tmp"' });
+		if (obj.location === "agent" || obj.location === "tmp" || obj.location === "repo") config.location = obj.location;
+		else warnings.push({ file: filePath, message: 'location must be "agent", "tmp" or "repo" — using "agent"' });
 	}
 	if (obj.default !== undefined) {
 		if (obj.default === "auto" || obj.default === "shared") config.default = obj.default;

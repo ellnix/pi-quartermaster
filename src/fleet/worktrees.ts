@@ -25,6 +25,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import type { WorktreeConfig } from "../config/worktrees.ts";
+import { worktreesDir } from "../config/paths.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -143,10 +144,15 @@ export class WorktreeManager {
 		}
 		const base = (await git(info.toplevel, ["rev-parse", "--verify", `${this.config.base ?? "HEAD"}^{commit}`])).trim();
 
-		const dir =
-			this.config.location === "repo"
-				? path.join(info.toplevel, ".quartermaster", "worktrees", teamId, safeName(member))
-				: path.join(fs.realpathSync(os.tmpdir()), "quartermaster", teamId, safeName(member));
+		const parent = {
+			agent: () => {
+				fs.mkdirSync(worktreesDir(), { recursive: true });
+				return fs.realpathSync(worktreesDir());
+			},
+			tmp: () => path.join(fs.realpathSync(os.tmpdir()), "quartermaster"),
+			repo: () => path.join(info.toplevel, ".quartermaster", "worktrees"),
+		}[this.config.location]();
+		const dir = path.join(parent, teamId, safeName(member));
 		if (fs.existsSync(dir)) {
 			throw new GitError(`${dir} already exists — refusing to reuse it`);
 		}
@@ -228,6 +234,12 @@ export class WorktreeManager {
 			return [`${placement.path} not removed: ${err instanceof Error ? err.message : String(err)}`];
 		}
 		if (fs.existsSync(placement.path)) fs.rmSync(placement.path, { recursive: true, force: true });
+		try {
+			// The team's directory goes with its last tree; rmdir refuses otherwise.
+			fs.rmdirSync(path.dirname(placement.path));
+		} catch {
+			// other trees are still in it
+		}
 		notes.push(await this.dropBranchIfEmpty(info.toplevel, placement.branch, placement.base));
 		return notes;
 	}

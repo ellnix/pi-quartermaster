@@ -223,7 +223,9 @@ closed (no delivery, logs kept) and its runtime session is disposed.
 Workspaces: a member that can write is placed in its own `git worktree`
 (`quartermaster/<team>/<member>`, from the configured base), and its
 session's cwd is that path, so every tool is isolated with no change to
-the tools themselves. Readers `attach` to an owner's path. Provisioning
+the tools themselves. Trees go under the agent dir
+(`team/worktrees/<team>/<member>`), which a reboot does not empty;
+`location` in `worktrees.jsonc` picks `tmp` or `repo` instead. Readers `attach` to an owner's path. Provisioning
 (`copy`, `setup`) is declared once per repository in
 `.pi/team/worktrees.jsonc` and run before the member starts; failure
 removes the tree. The mechanics shell out to `git worktree` and let git
@@ -540,7 +542,8 @@ leaves the team dead but revivable (below). A second
   `revive_team` brings it back in place: same id, record and worktrees,
   unstaged work untouched. It is never revived unasked. Other points of the
   history and forks are told that copies are not supported yet.
-- A worktree whose directory has vanished (a reboot empties the temp dir) is
+- A worktree whose directory has vanished (deleted, or a reboot emptying a
+  `tmp` location) is
   checked out again from its branch, with copy and setup rerun under the
   same trust rule; the member and quartermaster are told that uncommitted
   work is gone.

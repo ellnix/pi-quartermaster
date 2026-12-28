@@ -153,7 +153,7 @@ function checkWorktreeConfig(): string[] {
 		const w = config.worktrees;
 		const msgs = config.warnings.filter((x) => x.file === file).map((x) => x.message);
 		const checks: Array<[string, boolean]> = [
-			["absent file: defaults (no setup, tmp, auto)", absent.setup.length === 0 && absent.location === "tmp" && absent.default === "auto" && !absent.keepOnDissolve],
+			["absent file: defaults (no setup, agent dir, auto)", absent.setup.length === 0 && absent.location === "agent" && absent.default === "auto" && !absent.keepOnDissolve],
 			["valid keys parse", w.base === "develop" && w.setup.length === 2 && w.location === "repo"],
 			["copy keeps only relative in-repo paths", w.copy.join() === ".env,db/local.sqlite"],
 			["escaping copy entries warn", msgs.filter((m) => m.includes("inside the repository")).length === 2],

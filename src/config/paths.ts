@@ -57,6 +57,11 @@ export function memberSessionsDir(recordPath: string): string {
 	return path.join(recordPath, "sessions");
 }
 
+/** Where members' worktrees go by default: it outlives a reboot, as the temp dir may not. */
+export function worktreesDir(): string {
+	return path.join(teamDir(), "worktrees");
+}
+
 /** The ask log: asks and their resolutions share it, told apart by `type`. */
 export function asksFile(recordPath: string): string {
 	return path.join(recordPath, "asks.jsonl");

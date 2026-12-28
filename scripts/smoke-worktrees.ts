@@ -23,6 +23,8 @@ const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "qm-wt-")));
 const tmpHome = path.join(root, "tmp");
 fs.mkdirSync(tmpHome);
 process.env.TMPDIR = tmpHome;
+process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
+const trees = path.join(root, "agent", "team", "worktrees");
 
 function makeRepo(name: string): string {
 	const repo = path.join(root, name);
@@ -167,7 +169,7 @@ const f3b = fleetFor(repo, config({ copy: ["missing.env"] }));
 f3b.teamId = "t3b";
 failure = "";
 try { await spawn(f3b, agent("nocopy", ["edit"])); } catch (e) { failure = String(e); }
-ok("a declared file that is missing fails the spawn and cleans up", failure.includes("does not exist") && !fs.existsSync(path.join(tmpHome, "quartermaster", "t3b", "nocopy")));
+ok("a declared file that is missing fails the spawn and cleans up", failure.includes("does not exist") && !fs.existsSync(path.join(trees, "t3b", "nocopy")));
 const f3c = fleetFor(repo, config({ setup: ["sleep 30"], setupTimeoutMs: 1000 }));
 f3c.teamId = "t3c";
 failure = "";

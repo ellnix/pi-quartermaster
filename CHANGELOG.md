@@ -40,6 +40,12 @@
   the human's, the task waits on them), and how to review their work with
   one remediation per review.
 
+### Changed
+- Member worktrees go under pi's agent directory by default
+  (`team/worktrees/<teamId>/<member>`, `location: "agent"`) rather than the
+  temp directory, which a reboot may empty. `"tmp"` and `"repo"` remain as
+  choices; existing trees stay where they are.
+
 ### Fixed
 - `read_channel "reports"` marks as read only the reports it returned; a
   tailed read no longer hides older ones (#72).

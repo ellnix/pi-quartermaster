@@ -512,9 +512,10 @@ leaves the record; nothing restores a team from it yet (#72). A second
 
 - A running team belongs to a session id and the last entry it reached
   there. It is attached while that session is current and its current
-  branch holds the entry; the entry then follows the leaf forward. /tree
-  to before it, /new, /resume of another session and /fork (a new session
-  id) leave it detached and working.
+  branch holds the entry; the entry then follows the leaf forward, skipping
+  the bookkeeping entries `/tree` hides, so it can always be returned to.
+  /tree to before it, /new, /resume of another session and /fork (a new
+  session id) leave it detached and working.
 - The fleets live on `globalThis`, so they survive /reload and session
   replacement, which discard the extension instance. The next instance
   gives an attached team its own context, the old one being unusable.
@@ -523,8 +524,9 @@ leaves the record; nothing restores a team from it yet (#72). A second
   the others, and `dissolve_team` takes a `teamId` to end one of them.
   Worktree pruning spares every running team.
 - A detached team wakes nobody, and its permission asks do not time out:
-  the ten minutes count only while attached. On reattaching, one wake
-  digest lists the unread reports and pending asks.
+  the ten minutes run only while attached and start over on return. An ask
+  whose member stopped waiting is recorded as denied. On reattaching, one
+  wake digest lists the unread reports and pending asks.
 
 **Team journal and member sessions** — `src/fleet/journal.ts`,
 `src/fleet/member-session.ts`:

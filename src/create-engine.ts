@@ -74,7 +74,17 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 	const others = (current: Fleet | null) =>
 		runningFleets()
 			.filter((f) => f !== current)
-			.map((f) => ({ teamId: f.id!, members: f.roster() }));
+			.map((f) => ({
+				teamId: f.id!,
+				members: f.roster(),
+				here: f.owner.sessionId === state.ctx.sessionManager?.getSessionId?.(),
+				session: f.owner.sessionFile ?? f.owner.sessionId,
+			}));
+	// "No team" would invite a duplicate when one is merely detached.
+	const noTeam = (otherwise: string): string =>
+		runningFleets().length > 0
+			? "no team is attached here, but one is still running detached — see team_list for how to return to it; do not convene a duplicate"
+			: otherwise;
 
 	return composeEngine({
 		status: async (): Promise<TeamStatus> => {
@@ -119,9 +129,11 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 				return {
 					ok: false,
 					members: [],
-					message: input.member
-						? `no convened team (or it was dissolved) — there is no task list for ${input.member} to read`
-						: "no convened team (or it was dissolved) — the members' task lists are read from the live team's record",
+					message: noTeam(
+						input.member
+							? `no convened team (or it was dissolved) — there is no task list for ${input.member} to read`
+							: "no convened team (or it was dissolved) — the members' task lists are read from the live team's record",
+					),
 				};
 			}
 			return fleet.memberTasks(input);
@@ -142,7 +154,7 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		dissolve: async (teamId?: string): Promise<TeamStatus> => {
 			const target = teamId ? runningFleets().find((f) => f.id === teamId) : attached();
 			if (target) return target.dissolve();
-			return notConvened(teamId ? `no running team ${teamId} — see team_list` : undefined);
+			return notConvened(teamId ? `no running team ${teamId} — see team_list` : noTeam("nothing to dissolve"));
 		},
 
 		// The watcher asks after every convene and dissolve; the fleet owns the
@@ -161,9 +173,11 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 					channel: input.channel,
 					messages: [],
 					warnings: [
-						input.channel === "reports"
-							? "no convened team — convene first, or read a previous record by naming a channel file"
-							: "no convened team — channel logs exist per team record",
+						noTeam(
+							input.channel === "reports"
+								? "no convened team — convene first, or read a previous record by naming a channel file"
+								: "no convened team — channel logs exist per team record",
+						),
 					],
 				};
 			}
@@ -198,32 +212,32 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 
 		addMember: async (input: AddMemberInput): Promise<Ack> => {
 			const fleet = attached();
-			if (!fleet) return { ok: false, message: "no convened team (or it was dissolved) — convene before adding members" };
+			if (!fleet) return { ok: false, message: noTeam("no convened team (or it was dissolved) — convene before adding members") };
 			return fleet.addMember(input);
 		},
 
 		removeMember: async (input: RemoveMemberInput): Promise<Ack> => {
 			const fleet = attached();
-			if (!fleet) return { ok: false, message: "no convened team (or it was dissolved) — nothing to remove members from" };
+			if (!fleet) return { ok: false, message: noTeam("no convened team (or it was dissolved) — nothing to remove members from") };
 			return fleet.removeMember(input);
 		},
 
 		openMailbox: async (input: OpenMailboxInput): Promise<Ack> => {
 			const fleet = attached();
-			if (!fleet) return { ok: false, message: "no convened team (or it was dissolved) — convene before opening mailboxes" };
+			if (!fleet) return { ok: false, message: noTeam("no convened team (or it was dissolved) — convene before opening mailboxes") };
 			return fleet.openMailbox(input);
 		},
 
 		closeMailbox: async (input: CloseMailboxInput): Promise<Ack> => {
 			const fleet = attached();
-			if (!fleet) return { ok: false, message: "no convened team (or it was dissolved) — nothing to close mailboxes on" };
+			if (!fleet) return { ok: false, message: noTeam("no convened team (or it was dissolved) — nothing to close mailboxes on") };
 			return fleet.closeMailbox(input);
 		},
 
 		message: async (input: MessageInput): Promise<Ack> => {
 			const fleet = attached();
 			if (!fleet) {
-				return { ok: false, message: "no convened team — message members after convening" };
+				return { ok: false, message: noTeam("no convened team — message members after convening") };
 			}
 			const result = fleet.message(input.member, input.body, input.steer ?? false);
 			return { ok: result.ok, message: result.message };
@@ -238,7 +252,7 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			if (!fleet) {
 				return {
 					ok: false,
-					message: `no convened team — rate members after convening (${input.member} was not rated)`,
+					message: noTeam(`no convened team — rate members after convening (${input.member} was not rated)`),
 				};
 			}
 			const resolution = fleet.memberForRating(input.member);
@@ -434,7 +448,7 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		resolveAsk: async (input: ResolveAskInput): Promise<Ack> => {
 			const recordPath = attached()?.record;
 			if (!recordPath) {
-				return { ok: false, message: "no convened team — asks come from members of a team" };
+				return { ok: false, message: noTeam("no convened team — asks come from members of a team") };
 			}
 			const ask = pendingAsks(recordPath).find((a) => a.id === input.id);
 			if (!ask) {

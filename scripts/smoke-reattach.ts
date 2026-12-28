@@ -198,6 +198,8 @@ await sleep(500);
 ok("an ask does not time out while detached", asks().join() === "make two");
 ok("and nothing wakes the other session", (await wakes()).length === 0);
 const elsewhere = await tool("team_list");
+ok("team_list says how to return", elsewhere.includes(`reattaches when its session is resumed: ${home}`));
+ok("a refusal does not pretend there is no team", (await tool("message_member", { member: "busy", body: "hi" })).includes("still running detached"));
 ok(
 	"team_list names the running team and its members",
 	elsewhere.includes("No team is attached here") && elsewhere.includes(teamId) && elsewhere.includes("busy [working]"),
@@ -235,11 +237,22 @@ await runtime.session.navigateTree(tip);
 const returned = await wakes();
 ok("navigating back reattaches with one digest", team.attached && returned.length === seen + 1 && returned.at(-1)!.includes("make two"));
 
+// Bookkeeping entries at the leaf (pi's cache warmer and model changes write
+// them) are hidden in /tree, so the team must not be recorded as being at one.
+const visible = [...sm().getBranch()].reverse().find((e: any) => e.type === "message" || e.type === "custom_message")!.id;
+sm().appendModelChange("faux-parent", "faux-1");
+sm().appendCustomEntry("smoke", {});
+await runtime.session.navigateTree(beforeTeam);
+await runtime.session.navigateTree(visible);
+ok("returning to the last visible entry reattaches", team.attached);
+await wakes();
+
 // Attached again, the ask's clock runs.
 ok("the ask was still waiting", asks().join() === "make two");
 team.askTimeoutMs = 100;
 await until("the ask to time out", () => results.length === 2);
 ok("an attached ask times out", results[1].includes("timed out"));
+ok("and is no longer pending", asks().length === 0);
 
 ok("the busy member was mid-run all along", team.members.get("busy").state === "working" && busySteps === 2);
 finish.open();

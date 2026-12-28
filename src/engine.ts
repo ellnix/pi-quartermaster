@@ -219,7 +219,14 @@ export interface AvailableConfig {
 
 export interface TeamStatus {
 	/** Teams this pi process is running that are not attached here. */
-	others?: Array<{ teamId: string; members: Array<{ name: string; state: MemberStatus["state"] }> }>;
+	others?: Array<{
+		teamId: string;
+		members: Array<{ name: string; state: MemberStatus["state"] }>;
+		/** It belongs to the current session, at a point /tree has left. */
+		here: boolean;
+		/** The session it belongs to, file or else id. */
+		session?: string;
+	}>;
 	/** Configured agents and mailboxes; present when no team is convened. */
 	available?: AvailableConfig;
 	convened: boolean;

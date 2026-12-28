@@ -14,6 +14,8 @@ import type { Fleet } from "./fleet.ts";
 /** Where a team belongs: a session and the last entry of it the team reached. */
 export interface TeamOwner {
 	sessionId?: string;
+	/** For telling the user which session to return to. */
+	sessionFile?: string;
 	/** Null when the session had no entry yet: anywhere in it matches. */
 	nodeId: string | null;
 }
@@ -29,6 +31,14 @@ export function registerFleet(fleet: Fleet): void {
 export function runningFleets(): Fleet[] {
 	for (const fleet of fleets) if (!fleet.convened) fleets.delete(fleet);
 	return [...fleets];
+}
+
+/** Entries pi's tree selector hides: nobody can navigate back to one. */
+const BOOKKEEPING = new Set(["usage", "model_change", "thinking_level_change", "custom", "label", "session_info", "context_edit"]);
+
+/** The last entry of a branch the user can return to. */
+export function reachedEntry(branch: ReadonlyArray<{ id: string; type: string }>): string | null {
+	return [...branch].reverse().find((entry) => !BOOKKEEPING.has(entry.type))?.id ?? null;
 }
 
 /** The team attached to where the session stands; the deepest one if two qualify. */

@@ -28,7 +28,7 @@ import {
 	type WakeNotice,
 } from "./fleet/wake.ts";
 import { formatTaskAge, type TaskStatus } from "./fleet/record.ts";
-import { attachedFleet, runningFleets } from "./fleet/registry.ts";
+import { attachedFleet, reachedEntry, runningFleets } from "./fleet/registry.ts";
 import { pendingAsks } from "./fleet/record.ts";
 import { drawTasksText } from "./draw-tasks.ts";
 import {
@@ -123,6 +123,11 @@ export function teamText(status: TeamStatus): { content: { type: "text"; text: s
 		lines.push("", "Other teams still running (dissolve_team with teamId ends one):");
 		for (const team of status.others) {
 			lines.push(`- ${team.teamId}: ${team.members.map((m) => `${m.name} [${m.state}]`).join(", ") || "no members"}`);
+			lines.push(
+				team.here
+					? "    reattaches when /tree returns to the point it reached in this session, or anywhere after it"
+					: `    reattaches when its session is resumed: ${team.session ?? "unknown"}`,
+			);
 		}
 	}
 	for (const w of status.warnings) {
@@ -304,10 +309,10 @@ export default function quartermaster(pi: ExtensionAPI): void {
 	};
 
 	// A team stays with its place in the session tree. While attached, that
-	// place follows the leaf; every event after which the leaf may have moved on
-	// records it.
+	// place follows the leaf: recorded before the leaf can jump elsewhere, and
+	// each turn so the journal is not far behind.
 	const follow = (ctx: ExtensionContext): void => {
-		attachedFleet(ctx.sessionManager)?.reach(ctx.sessionManager.getLeafId());
+		attachedFleet(ctx.sessionManager)?.reach(reachedEntry(ctx.sessionManager.getBranch()));
 	};
 
 	// Attach whichever running team belongs where the session now stands, and
@@ -328,11 +333,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 	pi.on("session_start", (_event, ctx) => reconcile(ctx));
 	pi.on("session_tree", (_event, ctx) => reconcile(ctx));
 	pi.on("session_before_tree", (_event, ctx) => follow(ctx));
-	pi.on("before_agent_start", (_event, ctx) => follow(ctx));
-	pi.on("tool_call", (_event, ctx) => follow(ctx));
 	pi.on("turn_end", (_event, ctx) => follow(ctx));
-	pi.on("agent_end", (_event, ctx) => follow(ctx));
-	pi.on("session_compact", (_event, ctx) => follow(ctx));
 
 	pi.on("session_shutdown", (event, ctx) => {
 		follow(ctx);

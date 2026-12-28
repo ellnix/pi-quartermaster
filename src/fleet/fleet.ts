@@ -324,7 +324,7 @@ export class Fleet {
 		};
 		// Synchronous, so the team counts as convened before anything is awaited.
 		const journal = createJournal({ cwd, repoRoot: gitLine(cwd, "--show-toplevel") ?? undefined, origin });
-		this.owner = { sessionId: origin.sessionId, nodeId: origin.nodeId };
+		this.owner = { sessionId: origin.sessionId, sessionFile: origin.sessionFile, nodeId: origin.nodeId };
 		this.journal = journal;
 		this.teamId = journal.teamId;
 		this.recordPath = journal.recordPath;
@@ -347,7 +347,7 @@ export class Fleet {
 		this.overrides = overrides;
 	}
 
-	/** The session moved on with the team attached: the team belongs to the new leaf. */
+	/** The session moved on with the team attached: the team belongs to where it got. */
 	reach(nodeId: string | null): void {
 		if (nodeId === null || nodeId === this.owner.nodeId) return;
 		this.owner.nodeId = nodeId;
@@ -1718,9 +1718,18 @@ export class Fleet {
 		const recordPath = this.recordPath!;
 		return new Promise((resolve) => {
 			let waited = 0;
-			const settle = (approve: boolean, note: string) => {
+			const settle = (approve: boolean, note: string, resolved = false) => {
 				clearInterval(poll);
 				signal?.removeEventListener("abort", aborted);
+				// The member has its answer: left pending, the ask would be announced
+				// again on reattach and could be "approved" with nobody waiting.
+				if (!resolved && !askResolution(recordPath, id)) {
+					try {
+						appendResolution(recordPath, { ts: Date.now(), id, approve: false, by: "quartermaster", note });
+					} catch {
+						// The member is still told; only the record stays behind.
+					}
+				}
 				resolve({ approve, note });
 			};
 			const aborted = () => settle(false, "aborted");
@@ -1730,13 +1739,15 @@ export class Fleet {
 					const note = resolution.approve
 						? `approved by the Quartermaster${resolution.userConfirmed ? ` (user confirmed: ${resolution.userConfirmed})` : ""}`
 						: `denied by the Quartermaster${resolution.userConfirmed ? ` (user: ${resolution.userConfirmed})` : ""}`;
-					settle(resolution.approve, note);
+					settle(resolution.approve, note, true);
 					return;
 				}
 				// With the team dissolved nobody is left to answer.
 				if (member.state === "removed" || member.state === "dissolved") return settle(false, "aborted");
-				// Nobody can answer a detached team either, so that time does not count.
-				if (this.attached && (waited += this.askPollMs) >= this.askTimeoutMs) {
+				// Nobody can answer a detached team: the clock starts over on return,
+				// when the digest announces the ask afresh.
+				if (!this.attached) waited = 0;
+				else if ((waited += this.askPollMs) >= this.askTimeoutMs) {
 					settle(false, "the ask timed out unresolved — treat as denied");
 				}
 			}, this.askPollMs);

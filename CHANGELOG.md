@@ -11,8 +11,9 @@
 - Teams detach and reattach, the second step of durable teams (#72). A team
   keeps running through `/reload`, `/new`, `/resume`, `/fork` and `/tree`,
   attached only where it was convened or has since moved forward to. While
-  detached it wakes nobody and its permission asks wait; on return one
-  digest lists unread reports and pending asks. `team_list` shows the other
+  detached it wakes nobody and its permission asks wait; on return, if an
+  ask waits or there is a report not yet announced, one digest lists unread
+  reports and pending asks. `team_list` shows the other
   running teams, `dissolve_team` takes a `teamId`, and a new team can be
   convened where none is attached. `scripts/smoke-reattach.ts` covers it.
 - `teamwork-human-tasks` skill and `draw_tasks` tool (#70). A light

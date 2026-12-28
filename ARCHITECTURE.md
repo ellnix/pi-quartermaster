@@ -526,7 +526,9 @@ leaves the record; nothing restores a team from it yet (#72). A second
 - A detached team wakes nobody, and its permission asks do not time out:
   the ten minutes run only while attached and start over on return. An ask
   whose member stopped waiting is recorded as denied. On reattaching, one
-  wake digest lists the unread reports and pending asks.
+  wake digest lists the unread reports and pending asks, but only when an
+  ask waits or some report was never announced by a wake or a digest;
+  otherwise nothing is sent and `team_list` shows the unread count.
 
 **Team journal and member sessions** — `src/fleet/journal.ts`,
 `src/fleet/member-session.ts`:

@@ -294,6 +294,9 @@ export default function quartermaster(pi: ExtensionAPI): void {
 	// messages — machine traffic must not impersonate the user. `followUp` keeps
 	// a running quartermaster unsteered; `triggerTurn` starts a turn when idle.
 	const wake = new WakeWatcher(DEFAULT_WAKE, (notice: WakeNotice) => {
+		const { recordPath, reports, errors } = notice.details;
+		const team = runningFleets().find((fleet) => fleet.record === recordPath);
+		for (const report of [...reports, ...errors]) team?.announced.add(report.id);
 		const { message, options } = wakeMessage(notice);
 		pi.sendMessage(message, options);
 	});
@@ -327,7 +330,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		if (mine.attached) return;
 		mine.attached = true;
 		// The watch starts from here; this is what was filed before it.
-		wake.catchUp(mine.unreadReports(), pendingAsks(mine.record!));
+		wake.catchUp(mine.unreadReports(), pendingAsks(mine.record!), mine.announced);
 	};
 
 	pi.on("session_start", (_event, ctx) => reconcile(ctx));

@@ -256,6 +256,15 @@ await until("the ask to time out", () => results.length === 2);
 ok("an attached ask times out", results[1].includes("timed out"));
 ok("and is no longer pending", asks().length === 0);
 
+// The report was announced by a digest and is still unread; no ask waits.
+const quiet = (await wakes()).length;
+await runtime.session.reload();
+const leaf = sm().getLeafId()!;
+await runtime.session.navigateTree(beforeTeam);
+await runtime.session.navigateTree(leaf);
+ok("reattaching with nothing new sends no digest", team.attached && (await wakes()).length === quiet);
+ok("team_list still shows the report unread", (await tool("team_list")).includes("1 unread report"));
+
 ok("the busy member was mid-run all along", team.members.get("busy").state === "working" && busySteps === 2);
 finish.open();
 await until("the busy member to finish", () => team.members.get("busy").state === "idle");

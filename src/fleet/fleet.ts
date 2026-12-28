@@ -208,6 +208,8 @@ export class Fleet {
 	/** How long an ask waits, counted only while attached. */
 	askTimeoutMs = 10 * 60 * 1000;
 	askPollMs = 1000;
+	/** Ids of the reports a wake or a digest has already announced. */
+	announced = new Set<string>();
 
 	constructor(
 		private ctx: ExtensionToolContext,

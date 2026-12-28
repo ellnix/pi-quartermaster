@@ -47,6 +47,7 @@ import { appendRating, appendRevision, findRating, type RatingEntry } from "./ma
 import { loadOverrides, setCostOverride, setScoreOverride, type Overrides } from "./matching/overrides.ts";
 import { outcomeBand, ratingProblem } from "./matching/rating.ts";
 import { Fleet } from "./fleet/fleet.ts";
+import { attachedFleet, registerFleet, runningFleets } from "./fleet/registry.ts";
 import { appendResolution, classifyForDisplay, pendingAsks, readChannelLog, readReports } from "./fleet/record.ts";
 import { classifyAsk } from "./config/authority.ts";
 
@@ -55,8 +56,6 @@ export interface EngineState {
 	config: QuartermasterConfig;
 	evidence: EvidenceStore;
 	overrides: Overrides;
-	/** Created on first convene; null until then. */
-	fleet: Fleet | null;
 }
 
 export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
@@ -65,17 +64,38 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		config: loadConfig(ctx.cwd),
 		evidence: loadEvidence(),
 		overrides: loadOverrides(),
-		fleet: null,
 	};
+	// The team attached to where the session stands, served with this instance's context.
+	const attached = (): Fleet | null => {
+		const fleet = attachedFleet(state.ctx.sessionManager);
+		fleet?.rebind(state.ctx, state.config, state.evidence, state.overrides);
+		return fleet ?? null;
+	};
+	const others = (current: Fleet | null) =>
+		runningFleets()
+			.filter((f) => f !== current)
+			.map((f) => ({
+				teamId: f.id!,
+				members: f.roster(),
+				here: f.owner.sessionId === state.ctx.sessionManager?.getSessionId?.(),
+				session: f.owner.sessionFile ?? f.owner.sessionId,
+			}));
+	// "No team" would invite a duplicate when one is merely detached.
+	const noTeam = (otherwise: string): string =>
+		runningFleets().length > 0
+			? "no team is attached here, but one is still running detached — see team_list for how to return to it; do not convene a duplicate"
+			: otherwise;
 
 	return composeEngine({
 		status: async (): Promise<TeamStatus> => {
-			if (state.fleet?.convened) {
-				return state.fleet.status(configWarnings(state));
+			const fleet = attached();
+			if (fleet) {
+				return { ...fleet.status(configWarnings(state)), others: others(fleet) };
 			}
 			const { config } = state;
 			return {
 				convened: false,
+				others: others(null),
 				available: {
 					agents: [...config.agents.values()].map((a) => ({
 						name: a.name,
@@ -104,56 +124,67 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		// observation operations; after a dissolve the record is no longer this
 		// session's to read.
 		memberTasks: async (input: GetMemberTasksInput): Promise<MemberTasksResult> => {
-			const fleet = state.fleet;
-			if (!fleet?.convened) {
+			const fleet = attached();
+			if (!fleet) {
 				return {
 					ok: false,
 					members: [],
-					message: input.member
-						? `no convened team (or it was dissolved) — there is no task list for ${input.member} to read`
-						: "no convened team (or it was dissolved) — the members' task lists are read from the live team's record",
+					message: noTeam(
+						input.member
+							? `no convened team (or it was dissolved) — there is no task list for ${input.member} to read`
+							: "no convened team (or it was dissolved) — the members' task lists are read from the live team's record",
+					),
 				};
 			}
 			return fleet.memberTasks(input);
 		},
 
 		convene: async (input: ConveneInput): Promise<TeamStatus> => {
-			// The guard lives in the fleet that holds the team: replacing it first
-			// would discard that team, so hand it the call and let it refuse.
-			if (!state.fleet?.convened) state.fleet = new Fleet(state.ctx, state.config, state.evidence, state.overrides);
-			return state.fleet.convene(input);
+			// With a team attached the call is its to refuse.
+			const current = attached();
+			if (current) return current.convene(input);
+			const fleet = new Fleet(state.ctx, state.config, state.evidence, state.overrides);
+			// The team is convened, and owned, as soon as the call starts: register
+			// it then, so a second call cannot slip past while members spawn.
+			const result = fleet.convene(input);
+			if (fleet.convened) registerFleet(fleet);
+			return result;
 		},
 
-		dissolve: async (): Promise<TeamStatus> => {
-			return state.fleet?.dissolve() ?? notConvened();
+		dissolve: async (teamId?: string): Promise<TeamStatus> => {
+			const target = teamId ? runningFleets().find((f) => f.id === teamId) : attached();
+			if (target) return target.dissolve();
+			return notConvened(teamId ? `no running team ${teamId} — see team_list` : noTeam("nothing to dissolve"));
 		},
 
 		// The watcher asks after every convene and dissolve; the fleet owns the
 		// record path, so this is the only honest source of it.
 		wakeSource: (): WakeSource | null => {
-			const recordPath = state.fleet?.record;
+			const recordPath = attached()?.record;
 			if (!recordPath) return null;
 			return { recordPath, policy: state.config.authority.wake };
 		},
 
 		readChannel: async (input: ReadChannelInput): Promise<ReadChannelResult> => {
 			const tail = input.tail ?? 20;
-			const recordPath = state.fleet?.record;
+			const recordPath = attached()?.record;
 			if (!recordPath) {
 				return {
 					channel: input.channel,
 					messages: [],
 					warnings: [
-						input.channel === "reports"
-							? "no convened team — convene first, or read a previous record by naming a channel file"
-							: "no convened team — channel logs exist per team record",
+						noTeam(
+							input.channel === "reports"
+								? "no convened team — convene first, or read a previous record by naming a channel file"
+								: "no convened team — channel logs exist per team record",
+						),
 					],
 				};
 			}
 			if (input.channel === "reports") {
 				const entries = readReports(recordPath, tail);
 				// Only what this call returns: a tail must not mark older reports read.
-				state.fleet?.markReportsRead(entries.map((e) => e.id));
+				attached()?.markReportsRead(entries.map((e) => e.id));
 				return {
 					channel: "reports",
 					messages: entries.map((e) => ({
@@ -164,7 +195,7 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 					warnings: [],
 				};
 			}
-			const ids = state.fleet?.channelLogIds(input.channel) ?? [input.channel];
+			const ids = attached()?.channelLogIds(input.channel) ?? [input.channel];
 			const entries = ids
 				.flatMap((id) => readChannelLog(recordPath, id))
 				.sort((a, b) => a.ts - b.ts)
@@ -173,39 +204,40 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		},
 
 		worktrees: async (input: WorktreesInput): Promise<Ack> => {
-			// Works without a convened team: the janitor exists for what earlier sessions left.
-			if (state.fleet?.convened) return state.fleet.worktrees(input);
-			return worktreesReport(new WorktreeManager(state.ctx.cwd, state.config.worktrees), new Set(), input);
+			// Works without a convened team: the janitor exists for what earlier
+			// sessions left. Every running team's trees are live, attached or not.
+			const live = new Set(runningFleets().flatMap((f) => [...f.liveBranches()]));
+			return worktreesReport(new WorktreeManager(state.ctx.cwd, state.config.worktrees), live, input);
 		},
 
 		addMember: async (input: AddMemberInput): Promise<Ack> => {
-			const fleet = state.fleet;
-			if (!fleet?.convened) return { ok: false, message: "no convened team (or it was dissolved) — convene before adding members" };
+			const fleet = attached();
+			if (!fleet) return { ok: false, message: noTeam("no convened team (or it was dissolved) — convene before adding members") };
 			return fleet.addMember(input);
 		},
 
 		removeMember: async (input: RemoveMemberInput): Promise<Ack> => {
-			const fleet = state.fleet;
-			if (!fleet?.convened) return { ok: false, message: "no convened team (or it was dissolved) — nothing to remove members from" };
+			const fleet = attached();
+			if (!fleet) return { ok: false, message: noTeam("no convened team (or it was dissolved) — nothing to remove members from") };
 			return fleet.removeMember(input);
 		},
 
 		openMailbox: async (input: OpenMailboxInput): Promise<Ack> => {
-			const fleet = state.fleet;
-			if (!fleet?.convened) return { ok: false, message: "no convened team (or it was dissolved) — convene before opening mailboxes" };
+			const fleet = attached();
+			if (!fleet) return { ok: false, message: noTeam("no convened team (or it was dissolved) — convene before opening mailboxes") };
 			return fleet.openMailbox(input);
 		},
 
 		closeMailbox: async (input: CloseMailboxInput): Promise<Ack> => {
-			const fleet = state.fleet;
-			if (!fleet?.convened) return { ok: false, message: "no convened team (or it was dissolved) — nothing to close mailboxes on" };
+			const fleet = attached();
+			if (!fleet) return { ok: false, message: noTeam("no convened team (or it was dissolved) — nothing to close mailboxes on") };
 			return fleet.closeMailbox(input);
 		},
 
 		message: async (input: MessageInput): Promise<Ack> => {
-			const fleet = state.fleet;
-			if (!fleet?.convened) {
-				return { ok: false, message: "no convened team — message members after convening" };
+			const fleet = attached();
+			if (!fleet) {
+				return { ok: false, message: noTeam("no convened team — message members after convening") };
 			}
 			const result = fleet.message(input.member, input.body, input.steer ?? false);
 			return { ok: result.ok, message: result.message };
@@ -216,11 +248,11 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			// was for — drawn, pinned, or named — so the evidence lands on that
 			// model weighted by the spec's dimensions. The quartermaster never
 			// tracks models.
-			const fleet = state.fleet;
-			if (!fleet?.convened) {
+			const fleet = attached();
+			if (!fleet) {
 				return {
 					ok: false,
-					message: `no convened team — rate members after convening (${input.member} was not rated)`,
+					message: noTeam(`no convened team — rate members after convening (${input.member} was not rated)`),
 				};
 			}
 			const resolution = fleet.memberForRating(input.member);
@@ -398,7 +430,7 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		},
 
 		pendingAsks: async (): Promise<PendingAsk[]> => {
-			const recordPath = state.fleet?.record;
+			const recordPath = attached()?.record;
 			if (!recordPath) return [];
 			return pendingAsks(recordPath).map((ask) => {
 				const classification = classifyAsk(ask.tool, ask.args, state.config.authority);
@@ -414,9 +446,9 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		},
 
 		resolveAsk: async (input: ResolveAskInput): Promise<Ack> => {
-			const recordPath = state.fleet?.record;
+			const recordPath = attached()?.record;
 			if (!recordPath) {
-				return { ok: false, message: "no convened team — asks come from members of a team" };
+				return { ok: false, message: noTeam("no convened team — asks come from members of a team") };
 			}
 			const ask = pendingAsks(recordPath).find((a) => a.id === input.id);
 			if (!ask) {
@@ -446,14 +478,14 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 	});
 }
 
-function notConvened(): TeamStatus {
+function notConvened(why = "nothing to dissolve"): TeamStatus {
 	return {
 		convened: false,
 		members: [],
 		openMailboxes: [],
 		pendingAsks: 0,
 		unreadReports: 0,
-		warnings: ["nothing to dissolve"],
+		warnings: [why],
 	};
 }
 

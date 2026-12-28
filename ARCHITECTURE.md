@@ -506,7 +506,29 @@ anthropic/claude-opus-4-8:
 **Lifecycle:** convene → work → report → rate → dissolve. Only
 `dissolve` ends a team for good. Quitting pi stops the running sessions and
 leaves the record; nothing restores a team from it yet (#72). A second
-`convene` while a team is live is refused and leaves that team as it is.
+`convene` while a team is attached is refused and leaves that team as it is.
+
+**Attached and detached** — `src/fleet/registry.ts` (#72):
+
+- A running team belongs to a session id and the last entry it reached
+  there. It is attached while that session is current and its current
+  branch holds the entry; the entry then follows the leaf forward, skipping
+  the bookkeeping entries `/tree` hides, so it can always be returned to.
+  /tree to before it, /new, /resume of another session and /fork (a new
+  session id) leave it detached and working.
+- The fleets live on `globalThis`, so they survive /reload and session
+  replacement, which discard the extension instance. The next instance
+  gives an attached team its own context, the old one being unusable.
+- One team is attached at a time; several may run, so `convene` works
+  wherever none is attached. `team_list` shows the attached team and then
+  the others, and `dissolve_team` takes a `teamId` to end one of them.
+  Worktree pruning spares every running team.
+- A detached team wakes nobody, and its permission asks do not time out:
+  the ten minutes run only while attached and start over on return. An ask
+  whose member stopped waiting is recorded as denied. On reattaching, one
+  wake digest lists the unread reports and pending asks, but only when an
+  ask waits or some report was never announced by a wake or a digest;
+  otherwise nothing is sent and `team_list` shows the unread count.
 
 **Team journal and member sessions** — `src/fleet/journal.ts`,
 `src/fleet/member-session.ts`:

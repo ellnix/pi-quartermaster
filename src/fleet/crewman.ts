@@ -25,7 +25,7 @@ export interface CrewHooks {
 	 * Register a permission ask and await its resolution. Resolves to a
 	 * verdict; a rejected promise is a failed ask, not a denial.
 	 */
-	onAsk: (tool: string, args: string, why: string) => Promise<{ approve: boolean; note: string }>;
+	onAsk: (tool: string, args: string, why: string, signal?: AbortSignal) => Promise<{ approve: boolean; note: string }>;
 	/** False once the member is removed: a run that outlives removal writes nothing. */
 	isActive: () => boolean;
 	/** Where the member works, when isolated; the engine stamps it on every report. */
@@ -261,12 +261,10 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 				params: { tool: string; args: string; why: string },
 				signal: AbortSignal | undefined,
 			) {
-				const verdict = await withTimeout(
-					hooks.onAsk(params.tool, params.args, params.why),
-					10 * 60 * 1000,
-					{ approve: false, note: "the ask timed out unresolved — treat as denied" },
-					signal,
-				);
+				// The engine times the ask out: it alone knows when nobody can answer.
+				const verdict = await hooks
+					.onAsk(params.tool, params.args, params.why, signal)
+					.catch((err: unknown) => ({ approve: false, note: `ask failed: ${String(err)}` }));
 				return {
 					content: [{ type: "text", text: verdict.approve ? `Approved: ${verdict.note}` : `Denied: ${verdict.note}` }],
 					isError: !verdict.approve,
@@ -355,33 +353,4 @@ export function crewmanTools(memberName: string, recordPath: string, hooks: Crew
 			},
 		},
 	];
-}
-
-/** Race a promise against a timeout, honoring an abort signal. */
-async function withTimeout(
-	promise: Promise<{ approve: boolean; note: string }>,
-	ms: number,
-	fallback: { approve: boolean; note: string },
-	signal?: AbortSignal,
-): Promise<{ approve: boolean; note: string }> {
-	return new Promise((resolve) => {
-		const timer = setTimeout(() => resolve(fallback), ms);
-		const onAbort = () => {
-			clearTimeout(timer);
-			resolve({ approve: false, note: "aborted" });
-		};
-		signal?.addEventListener("abort", onAbort, { once: true });
-		promise.then(
-			(value) => {
-				clearTimeout(timer);
-				signal?.removeEventListener("abort", onAbort);
-				resolve(value);
-			},
-			(err: unknown) => {
-				clearTimeout(timer);
-				signal?.removeEventListener("abort", onAbort);
-				resolve({ approve: false, note: `ask failed: ${String(err)}` });
-			},
-		);
-	});
 }

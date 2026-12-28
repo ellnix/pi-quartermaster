@@ -231,6 +231,22 @@ export class WakeWatcher {
 		this.malformed = 0;
 	}
 
+	/**
+	 * Digest entries already on file, through the same window and policy as
+	 * new ones: what a team reattached after working unattended has to say.
+	 * Nothing is sent unless an ask waits or a report was never announced, so
+	 * a reattach with no news starts no turn.
+	 */
+	catchUp(reports: WakeReport[], asks: WakeAsk[], announced: ReadonlySet<string>): void {
+		if (!this.recordPath) return;
+		const wanted = reports.filter((r) => (r.status === "error" ? this.policy.errors : this.policy.reports) === "immediate");
+		const waiting = this.policy.asks === "immediate" ? asks : [];
+		if (waiting.length === 0 && wanted.every((r) => announced.has(r.id))) return;
+		for (const report of wanted) (report.status === "error" ? this.pendingErrors : this.pendingReports).push(report);
+		this.pendingAsks.push(...waiting);
+		this.schedule();
+	}
+
 	/** True while a record is being watched. */
 	get watching(): boolean {
 		return this.watcher !== null;

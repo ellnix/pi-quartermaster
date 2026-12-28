@@ -108,12 +108,14 @@ export type Change =
 	| ({ type: "member"; name: string } & MemberRuntime)
 	| ({ type: "inbox"; name: string } & Inbox)
 	| { type: "reports_read"; ids: string[] }
+	/** The team moved forward in its session. */
+	| { type: "reached"; sessionId?: string; nodeId: string }
 	| { type: "log_appended"; file: string; endByte: number }
 	| { type: "dissolved" };
 
 export type JournalEvent = Change & { v: number; seq: number; ts: number };
 
-const TYPES = new Set<string>(["created", "roster", "member", "inbox", "reports_read", "log_appended", "dissolved"]);
+const TYPES = new Set<string>(["created", "roster", "member", "inbox", "reports_read", "reached", "log_appended", "dissolved"]);
 
 export interface TeamJournal {
 	teamId: string;
@@ -206,6 +208,8 @@ export interface Revision {
 	created: CreatedInfo;
 	members: RevisionMember[];
 	channels: ChannelDefinition[];
+	/** The session and entry the team belongs to as of this revision. */
+	reached: { sessionId?: string; nodeId: string | null };
 	reportsRead: string[];
 	/** Length in bytes of each record file, keyed by its path under the record. */
 	logs: Record<string, number>;
@@ -222,6 +226,7 @@ export function replay(events: readonly JournalEvent[], throughSeq = Number.POSI
 	const reportsRead = new Set<string>();
 	const logs: Record<string, number> = {};
 	let dissolved = false;
+	let reached: Revision["reached"] = { nodeId: null };
 	let seq = 0;
 	let ts = 0;
 	for (const event of events) {
@@ -232,6 +237,7 @@ export function replay(events: readonly JournalEvent[], throughSeq = Number.POSI
 			case "created": {
 				const { v: _v, seq: _s, ts: _t, type: _y, ...info } = event;
 				created = info;
+				reached = { sessionId: info.origin.sessionId, nodeId: info.origin.nodeId };
 				break;
 			}
 			case "roster":
@@ -249,6 +255,9 @@ export function replay(events: readonly JournalEvent[], throughSeq = Number.POSI
 			case "reports_read":
 				for (const id of event.ids) reportsRead.add(id);
 				break;
+			case "reached":
+				reached = { sessionId: event.sessionId, nodeId: event.nodeId };
+				break;
 			case "log_appended":
 				logs[event.file] = event.endByte;
 				break;
@@ -264,5 +273,5 @@ export function replay(events: readonly JournalEvent[], throughSeq = Number.POSI
 		...(inboxes.get(def.name) ?? { pending: [], inFlight: [], notices: [] }),
 	}));
 	// A copy, so a caller editing the revision cannot reach back into the events.
-	return structuredClone({ seq, ts, created, members, channels, reportsRead: [...reportsRead], logs, dissolved });
+	return structuredClone({ seq, ts, created, members, channels, reached, reportsRead: [...reportsRead], logs, dissolved });
 }

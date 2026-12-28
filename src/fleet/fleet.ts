@@ -35,7 +35,6 @@ import type {
 	Ack,
 	AddMemberInput,
 	WorkspaceInput,
-	WorktreesInput,
 	CloseMailboxInput,
 	OpenMailboxInput,
 	ConveneInput,
@@ -57,8 +56,9 @@ import type { EvidenceStore } from "../matching/evidence.ts";
 import type { Overrides } from "../matching/overrides.ts";
 import { createJournal, type Change, type Origin, type QueuedMessage, type TeamJournal } from "./journal.ts";
 import { newMemberSession } from "./member-session.ts";
-import { NotGitError, WorktreeManager, worktreesReport, type Placement } from "./worktrees.ts";
-import { crewmanTools, type CrewHooks, type DeliveryDisposition, type SendReceipt } from "./crewman.ts";
+import type { TeamOwner } from "./registry.ts";
+import { NotGitError, WorktreeManager, type Placement } from "./worktrees.ts";
+import { crewmanTools, type CrewHooks, type DeliveryDisposition, type ReportEntry, type SendReceipt } from "./crewman.ts";
 import { appendAsk, appendChannel, appendComposition, appendReport, appendResolution, askResolution, memberTasks as replayMemberTasks, pendingAsks, readReports, watchAppends, type MemberTaskList } from "./record.ts";
 
 /** Set around child session creation; quartermaster.ts stays inert under it. */
@@ -201,6 +201,15 @@ export class Fleet {
 	/** Why the journal stopped; the team works on, and team_list says so. */
 	private journalFault?: string;
 	private unwatchRecord?: () => void;
+	/** The session this team belongs to, and how far along it the team got. */
+	owner: TeamOwner = { nodeId: null };
+	/** False while the quartermaster is elsewhere: no wakes, and asks wait. */
+	attached = true;
+	/** How long an ask waits, counted only while attached. */
+	askTimeoutMs = 10 * 60 * 1000;
+	askPollMs = 1000;
+	/** Ids of the reports a wake or a digest has already announced. */
+	announced = new Set<string>();
 
 	constructor(
 		private ctx: ExtensionToolContext,
@@ -317,6 +326,7 @@ export class Fleet {
 		};
 		// Synchronous, so the team counts as convened before anything is awaited.
 		const journal = createJournal({ cwd, repoRoot: gitLine(cwd, "--show-toplevel") ?? undefined, origin });
+		this.owner = { sessionId: origin.sessionId, sessionFile: origin.sessionFile, nodeId: origin.nodeId };
 		this.journal = journal;
 		this.teamId = journal.teamId;
 		this.recordPath = journal.recordPath;
@@ -326,6 +336,34 @@ export class Fleet {
 		this.unwatchRecord = watchAppends(journal.recordPath, (file, endByte) =>
 			this.journalAppend({ type: "log_appended", file: file.split(path.sep).join("/"), endByte }),
 		);
+	}
+
+	/**
+	 * Take the context of the extension instance now serving this team: after
+	 * /reload or a session switch the one it was convened with throws.
+	 */
+	rebind(ctx: ExtensionToolContext, config: QuartermasterConfig, evidence: EvidenceStore, overrides: Overrides): void {
+		this.ctx = ctx;
+		this.config = config;
+		this.evidence = evidence;
+		this.overrides = overrides;
+	}
+
+	/** The session moved on with the team attached: the team belongs to where it got. */
+	reach(nodeId: string | null): void {
+		if (nodeId === null || nodeId === this.owner.nodeId) return;
+		this.owner.nodeId = nodeId;
+		this.journalAppend({ type: "reached", sessionId: this.owner.sessionId, nodeId });
+	}
+
+	/** Reports no read_channel has returned yet. */
+	unreadReports(): ReportEntry[] {
+		return this.recordPath ? readReports(this.recordPath).filter((r) => !this.reportsSeen.has(r.id)) : [];
+	}
+
+	/** Who is on the team and how each stands: what team_list says of a team not attached here. */
+	roster(): Array<{ name: string; state: MemberStatus["state"] }> {
+		return [...this.members.values()].filter((m) => m.state !== "removed").map((m) => ({ name: m.name, state: m.state }));
 	}
 
 	/** Append one change. A failure ends the journaling, never the team's work. */
@@ -616,7 +654,7 @@ export class Fleet {
 				// the channels — a member cannot be stripped of reporting.
 				const hooks: CrewHooks = {
 					onSend: (mailbox, body, wait) => this.routeSend(member, mailbox, body, wait),
-					onAsk: (tool, args, why) => this.registerAsk(member, tool, args, why),
+					onAsk: (tool, args, why, signal) => this.registerAsk(member, tool, args, why, signal),
 					isActive: () => member.state !== "removed" && member.state !== "dissolved",
 					workspace: () =>
 						member.placement && member.placement.mode !== "shared"
@@ -1117,13 +1155,6 @@ export class Fleet {
 				? "- No setup is declared for this repository (.pi/team/worktrees.jsonc), so this tree is bare: dependencies (vendor/, node_modules/) and untracked files such as .env are NOT present. Install what you need or say so in a report."
 				: `- Provisioned before you started: ${[...(setup?.copied.length ? [`copied ${setup.copied.join(", ")}`] : []), ...(setup?.setup ?? []).map((c) => `ran "${c}"`)].join("; ")}.`,
 		];
-	}
-
-	/** The `worktrees` tool: list this repository's quartermaster trees, or prune the unclaimed ones. */
-	async worktrees(input: WorktreesInput): Promise<Ack> {
-		const live = this.convened ? this.liveBranches() : new Set<string>();
-		const result = await worktreesReport(this.trees, live, input);
-		return result;
 	}
 
 	/** Branches of this session's active per-member trees: the janitor never prunes these. */
@@ -1677,27 +1708,52 @@ export class Fleet {
 	 * resolve_ask, which appends the resolution here. File-mediated, so the
 	 * waiting and the resolution never depend on shared live state.
 	 */
-	private registerAsk(member: FleetMember, tool: string, args: string, why: string): Promise<{ approve: boolean; note: string }> {
+	private registerAsk(
+		member: FleetMember,
+		tool: string,
+		args: string,
+		why: string,
+		signal?: AbortSignal,
+	): Promise<{ approve: boolean; note: string }> {
 		const id = `${Date.now().toString(36)}-${member.name}`;
 		appendAsk(this.recordPath!, { id, ts: Date.now(), member: member.name, tool, args, why });
 		const recordPath = this.recordPath!;
 		return new Promise((resolve) => {
-			const started = Date.now();
+			let waited = 0;
+			const settle = (approve: boolean, note: string, resolved = false) => {
+				clearInterval(poll);
+				signal?.removeEventListener("abort", aborted);
+				// The member has its answer: left pending, the ask would be announced
+				// again on reattach and could be "approved" with nobody waiting.
+				if (!resolved && !askResolution(recordPath, id)) {
+					try {
+						appendResolution(recordPath, { ts: Date.now(), id, approve: false, by: "quartermaster", note });
+					} catch {
+						// The member is still told; only the record stays behind.
+					}
+				}
+				resolve({ approve, note });
+			};
+			const aborted = () => settle(false, "aborted");
 			const poll = setInterval(() => {
 				const resolution = askResolution(recordPath, id);
 				if (resolution) {
-					clearInterval(poll);
 					const note = resolution.approve
 						? `approved by the Quartermaster${resolution.userConfirmed ? ` (user confirmed: ${resolution.userConfirmed})` : ""}`
 						: `denied by the Quartermaster${resolution.userConfirmed ? ` (user: ${resolution.userConfirmed})` : ""}`;
-					resolve({ approve: resolution.approve, note });
+					settle(resolution.approve, note, true);
 					return;
 				}
-				if (Date.now() - started > 11 * 60 * 1000) {
-					clearInterval(poll);
-					resolve({ approve: false, note: "unresolved" });
+				// With the team dissolved nobody is left to answer.
+				if (member.state === "removed" || member.state === "dissolved") return settle(false, "aborted");
+				// Nobody can answer a detached team: the clock starts over on return,
+				// when the digest announces the ask afresh.
+				if (!this.attached) waited = 0;
+				else if ((waited += this.askPollMs) >= this.askTimeoutMs) {
+					settle(false, "the ask timed out unresolved — treat as denied");
 				}
-			}, 1000);
+			}, this.askPollMs);
+			signal?.addEventListener("abort", aborted, { once: true });
 		});
 	}
 
@@ -1795,7 +1851,7 @@ export class Fleet {
 			members,
 			openMailboxes: [...this.channels.values()].filter((c) => !c.closed).map((c) => `${c.id} (${c.from} -> ${c.to})`),
 			pendingAsks: this.recordPath ? pendingAsks(this.recordPath).length : 0,
-			unreadReports: this.recordPath ? readReports(this.recordPath).filter((r) => !this.reportsSeen.has(r.id)).length : 0,
+			unreadReports: this.unreadReports().length,
 			// The same warning from several members (an exclusion note, say) is one warning.
 			warnings: [...new Set(this.journalFault ? [this.journalFault, ...extraWarnings] : extraWarnings)],
 		};

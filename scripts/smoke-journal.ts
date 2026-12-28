@@ -40,6 +40,7 @@ const parent: any = {
 	getSessionFile: () => "/sessions/parent.jsonl",
 	getLeafEntry: () => ({ id: "node1", timestamp: "2026-01-01T00:00:00.000Z" }),
 	getHeader: () => ({ parentSession: "/sessions/older.jsonl" }),
+	getBranch: () => [{ id: "node1" }],
 };
 const ctx: any = { cwd, sessionManager: parent };
 

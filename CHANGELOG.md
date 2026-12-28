@@ -8,6 +8,14 @@
   members' transcripts as pi session files under `sessions/`, outside the
   project's `/resume` list. Nothing restores a team yet. `scripts/smoke-journal.ts`
   and `scripts/smoke-member-sessions.ts` cover them.
+- Teams detach and reattach, the second step of durable teams (#72). A team
+  keeps running through `/reload`, `/new`, `/resume`, `/fork` and `/tree`,
+  attached only where it was convened or has since moved forward to. While
+  detached it wakes nobody and its permission asks wait; on return, if an
+  ask waits or there is a report not yet announced, one digest lists unread
+  reports and pending asks. `team_list` shows the other
+  running teams, `dissolve_team` takes a `teamId`, and a new team can be
+  convened where none is attached. `scripts/smoke-reattach.ts` covers it.
 - `teamwork-human-tasks` skill and `draw_tasks` tool (#70). A light
   companion to `team-strategy-assessment` makes offering the user work the
   default on every task, unless it is in a rush. When the user accepts,
@@ -23,7 +31,6 @@
   suit a human, how to hand one over (short brief, the main checkout is
   the human's, the task waits on them), and how to review their work with
   one remediation per review.
-
 
 ### Fixed
 - `read_channel "reports"` marks as read only the reports it returned; a

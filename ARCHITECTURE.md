@@ -520,7 +520,8 @@ leaves the record; nothing restores a team from it yet (#72). A second
   was, and `dissolved`, which is terminal.
 - `replay` is pure and rebuilds the team at any revision (`seq`). Reading
   refuses an unknown version or a bad line; only a torn last line is
-  ignored. If a write fails, the team takes no new work and says why.
+  ignored. If a write fails, journaling stops, `team_list` warns, and the
+  team keeps working.
 - Member sessions are pi's own session files under `<record>/sessions/`,
   out of the project's `/resume` list. pi falls back to the project folder
   when the directory is omitted, so it is passed on every create and open.

@@ -198,7 +198,7 @@ export class Fleet {
 	private journal?: TeamJournal;
 	/** What the journal last said, per subject: only changes are appended. */
 	private journaled = new Map<string, string>();
-	/** Why the journal stopped; once set, no new work is dispatched. */
+	/** Why the journal stopped; the team works on, and team_list says so. */
 	private journalFault?: string;
 	private unwatchRecord?: () => void;
 
@@ -328,19 +328,13 @@ export class Fleet {
 		);
 	}
 
-	/** Append one change; a failure stops the team from taking new work rather than throwing into a run. */
+	/** Append one change. A failure ends the journaling, never the team's work. */
 	private journalAppend(change: Change): void {
 		if (!this.journal || this.journalFault) return;
 		try {
 			this.journal.append(change);
 		} catch (err) {
-			// Set first: filing the report below appends to a record log.
-			this.journalFault = `the team journal could not be written (${String(err)}); no new work is dispatched`;
-			try {
-				appendReport(this.recordPath!, { ts: Date.now(), member: "quartermaster", status: "error", summary: this.journalFault });
-			} catch {
-				// team_list still carries the fault.
-			}
+			this.journalFault = `the team journal could not be written (${String(err)}); journaling has stopped and the team keeps working; a later revive would restore the team as of this point`;
 		}
 	}
 
@@ -411,7 +405,8 @@ export class Fleet {
 		member.entryId = file && fs.existsSync(file) ? member.manager!.getLeafId() : null;
 		const tree = member.placement;
 		if (opts.head && tree && tree.mode !== "shared" && !member.treeReleased) {
-			member.headSha = gitLine(tree.path, "--verify", "HEAD^{commit}");
+			// A probe that fails or times out keeps the last known commit.
+			member.headSha = gitLine(tree.path, "--verify", "HEAD^{commit}") ?? member.headSha;
 		}
 	}
 
@@ -801,6 +796,8 @@ export class Fleet {
 		opts: {
 			restore?: () => void;
 			requeue?: () => void;
+			/** The input is neither in the session nor going back to the queue. */
+			abandon?: () => void;
 			runsAtDispatch?: number;
 			input?: string;
 			closeAdmit?: (started: boolean) => void;
@@ -866,6 +863,9 @@ export class Fleet {
 				// say whose prompt was refused. Rather than guess (and risk delivering
 				// a message twice), report what this dispatch was carrying: if it never
 				// arrived, the quartermaster can send it again from the note.
+				// The note and the error report are what is left of it: listed as
+				// in flight it would wait for a transcript entry that never comes.
+				opts.abandon?.();
 				const carried = opts.input ?? "";
 				member.note = `${what}: the session refused a prompt while another was starting (input not assumed delivered): ${carried.slice(0, 160)}${carried.length > 160 ? "…" : ""}`;
 				this.fileError(member, member.note);
@@ -928,12 +928,6 @@ export class Fleet {
 		const flight: QueuedMessage = { ids: message.ids, text, mode: behavior };
 		(member.inFlight ??= []).push(flight);
 		this.checkpoint();
-		if (this.journalFault) {
-			member.inFlight = member.inFlight.filter((m) => m !== flight);
-			member.pendingDelivery.push({ ids: message.ids, text, mode: behavior });
-			member.note = this.journalFault;
-			return;
-		}
 		const unsent = (put?: () => void) =>
 			put &&
 			(() => {
@@ -967,7 +961,7 @@ export class Fleet {
 						this.heldSteersWithoutRun(member, what);
 					},
 				}),
-			{ restore: unsent(restore), requeue: unsent(requeue), runsAtDispatch, input: text, closeAdmit, startedAdmit: () => started },
+			{ restore: unsent(restore), requeue: unsent(requeue), abandon: unsent(() => {}), runsAtDispatch, input: text, closeAdmit, startedAdmit: () => started },
 		);
 		this.checkpoint();
 	}
@@ -1177,7 +1171,6 @@ export class Fleet {
 		if (!channel || channel.from !== member.name || !recipient || !recipient.session) {
 			return `no mailbox "${mailboxName}" is open for you to send through`;
 		}
-		if (this.journalFault) return `not sent: ${this.journalFault}`;
 
 		// Mailbox traffic joins the recipient's run by default: two crewmates
 		// talking across a task boundary spend a whole run per reply. `wait`
@@ -1241,7 +1234,6 @@ export class Fleet {
 		if (!member.session) {
 			return { ok: false, message: `${memberName} has no session (its spawn failed) — nothing was sent` };
 		}
-		if (this.journalFault) return { ok: false, message: `nothing was sent: ${this.journalFault}` };
 		const asSteer = steer && this.steerBudgetLeft(member) > 0;
 		const entry = appendChannel(this.recordPath!, "quartermaster", {
 			channel: "quartermaster",
@@ -1252,9 +1244,6 @@ export class Fleet {
 			...(asSteer ? { steer: true } : {}),
 		});
 		const delivery = this.deliver(member, "quartermaster", "quartermaster", memberName, body, steer ? "steer" : "followUp", entry.id);
-		if (this.journalFault) {
-			return { ok: false, message: `${entry.id} is logged but was not handed to ${memberName}: ${this.journalFault}` };
-		}
 		if (delivery === "undeliverable") {
 			return { ok: false, message: `${memberName} has no session (its spawn failed), so ${entry.id} was not delivered` };
 		}
@@ -1446,8 +1435,6 @@ export class Fleet {
 		const wirings = input.mailboxes ?? [];
 		const duplicate = this.duplicateWiring(wirings);
 		if (duplicate) return { ok: false, message: duplicate };
-
-		if (this.journalFault) return { ok: false, message: `${agent.name} was not added: ${this.journalFault}` };
 
 		const warnings: string[] = [];
 		const member = await this.spawnMember(agent, input.spec, input, warnings, true, input.model);
@@ -1901,7 +1888,6 @@ export class Fleet {
 		// what the cleanup below does is not journaled.
 		this.checkpoint();
 		this.journalAppend({ type: "dissolved" });
-		if (this.journalFault) warnings.push(`the journal may not show this team as dissolved: ${this.journalFault}`);
 		this.unwatchRecord?.();
 		this.unwatchRecord = undefined;
 		this.journal = undefined;
@@ -1929,7 +1915,12 @@ export class Fleet {
 /** One line of `git rev-parse`, or null outside a repository or without a commit. */
 function gitLine(cwd: string, ...args: string[]): string | null {
 	try {
-		return execFileSync("git", ["-C", cwd, "rev-parse", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+		return execFileSync("git", ["-C", cwd, "rev-parse", ...args], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			// Runs inside a member's event stream: a hung git must not stall it.
+			timeout: 5000,
+		}).trim();
 	} catch {
 		return null;
 	}

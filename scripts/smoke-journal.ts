@@ -119,13 +119,26 @@ ok("a refused steer is pending again, not in flight", member(record, "builder").
 builder.refuse = false;
 builder.emit({ type: "agent_settled" });
 await settle();
+// A refusal that surfaces after another run began: not requeued, not in flight.
+builder.prompt = () => {
+	builder.emit({ type: "agent_start" });
+	return Promise.reject(new Error("Agent is already processing a prompt."));
+};
+fleet.members.get("builder").state = "idle";
+fleet.members.get("builder").preparing = false;
+fleet.message("builder", "lost one", false);
+await settle();
+ok(
+	"input refused after a newer run is not left in flight",
+	[...member(record, "builder").inFlight, ...member(record, "builder").pending].every((m) => !m.text.includes("lost one")) && member(record, "builder").note!.includes("not assumed delivered"),
+);
 // An idle member takes its queue merged into one input.
 const scout = sessions.scout;
 scout.disposition = "queued";
 fleet.members.get("scout").state = "idle";
 fleet.members.get("scout").pendingDelivery.push({ ids: ["x:m1"], text: "first", mode: "followUp" });
 fleet.message("scout", "second", false);
-ok("merged follow-ups keep every id, in order", member(record, "scout").inFlight[0]?.ids.join() === "x:m1,quartermaster:m6");
+ok("merged follow-ups keep every id, in order", member(record, "scout").inFlight[0]?.ids.join() === "x:m1,quartermaster:m7");
 
 const beforeChanges = now(record).seq;
 await fleet.addMember({ agent: "reviewer", task: "review", mailboxes: [{ name: "ask", from: "reviewer", to: "scout" }] });
@@ -180,18 +193,17 @@ ok("dissolve is recorded, last", now(record).dissolved && readJournal(record).at
 	ok("a gap in seq is refused", refused(good.split("\n").filter((_, i) => i !== 1).join("\n")).includes("expected seq"));
 }
 
-// A journal that cannot be written stops new work without throwing into runs.
+// A journal that cannot be written does not get in the team's way.
 {
 	const broken = fleetWithStubs();
 	await broken.convene({ members: [{ agent: "builder" }] });
 	const file = journalFile(broken.record);
 	fs.rmSync(file);
 	fs.mkdirSync(file);
-	const first = broken.message("builder", "go", false);
-	ok("input that could not be journaled is not handed to the session, and says so", !first.ok && sessions.builder.prompts.length === 0);
-	const second = broken.message("builder", "again", false);
-	ok("later work is refused with the reason", !second.ok && second.message.includes("journal could not be written"));
-	ok("team_list warns", broken.status().warnings.some((w: string) => w.includes("journal could not be written")));
+	const sent = broken.message("builder", "go", false);
+	ok("input still reaches the session", sent.ok && sessions.builder.prompts.length === 1);
+	ok("and members can still be added", (await broken.addMember({ agent: "scout" })).ok);
+	ok("team_list warns once", broken.status().warnings.filter((w: string) => w.includes("journal could not be written") && w.includes("as of this point")).length === 1);
 	await broken.dissolve();
 }
 

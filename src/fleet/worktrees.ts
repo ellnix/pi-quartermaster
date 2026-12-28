@@ -193,8 +193,10 @@ export class WorktreeManager {
 			return [`${placement.path} kept: it has uncommitted changes (branch ${placement.branch}); commit or discard them, then remove it with git worktree remove`];
 		}
 		try {
-			if (present) await git(info.toplevel, ["worktree", "remove", "--force", placement.path]);
-			else await git(info.toplevel, ["worktree", "prune"]);
+			// `remove` drops the registration of this one missing tree. A blanket
+			// `git worktree prune` would take every other missing one with it,
+			// including those of teams that may yet be revived.
+			await git(info.toplevel, ["worktree", "remove", "--force", placement.path]);
 			notes.push(`removed worktree ${placement.path}`);
 		} catch (err) {
 			return [`${placement.path} not removed: ${err instanceof Error ? err.message : String(err)}`];
@@ -263,7 +265,6 @@ export class WorktreeManager {
 			);
 			notes.push(...outcome);
 		}
-		await git(info.toplevel, ["worktree", "prune"]);
 		return notes.length > 0 ? notes : ["nothing to prune"];
 	}
 
@@ -309,9 +310,10 @@ export class WorktreeManager {
 		}
 		if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
 		try {
-			await git(repo, ["worktree", "prune"]);
+			// Should the first attempt have failed, the registration is still there.
+			await git(repo, ["worktree", "remove", "--force", dir]);
 		} catch {
-			// best effort
+			// already gone
 		}
 		if (await this.branchExists(repo, branch)) {
 			try {
@@ -431,6 +433,8 @@ export async function worktreesReport(
 	manager: WorktreeManager,
 	live: Set<string>,
 	input: { prune?: boolean; team?: string; all?: boolean; discardDirty?: boolean },
+	/** Teams not yet dissolved: all their trees stay, running or revivable. */
+	undissolved: Set<string> = new Set(),
 ): Promise<{ ok: boolean; message: string }> {
 	if (input.prune) {
 		if (!input.team && !input.all) {
@@ -441,16 +445,19 @@ export async function worktreesReport(
 			};
 		}
 		const notes = await manager.prune(
-			(wt) => live.has(wt.branch) || (input.team !== undefined && !input.all && wt.team !== input.team),
+			(wt) => live.has(wt.branch) || undissolved.has(wt.team) || (input.team !== undefined && !input.all && wt.team !== input.team),
 			{ discardDirty: input.discardDirty },
 		);
+		if (input.team !== undefined && undissolved.has(input.team)) {
+			notes.push(`team ${input.team} is not dissolved, so its trees are kept: dissolve_team { teamId: "${input.team}" } first`);
+		}
 		return { ok: true, message: notes.join("\n") };
 	}
 	const trees = await manager.list();
 	if (trees.length === 0) return { ok: true, message: "No quartermaster worktrees for this repository." };
 	const lines = trees.map((t) => {
 		const flags = [
-			live.has(t.branch) ? "live" : "unclaimed",
+			live.has(t.branch) ? "live" : undissolved.has(t.team) ? "kept: team not dissolved" : "unclaimed",
 			t.missing ? "directory missing (prunable)" : t.dirty ? "dirty" : "clean",
 			t.unmergedCommits > 0 ? `${t.unmergedCommits} commit(s) ahead` : "no commits",
 		];

@@ -6,7 +6,7 @@
   teams (#72). Each team record now holds `journal.jsonl`, an append-only
   history from which the team at any revision can be replayed, and the
   members' transcripts as pi session files under `sessions/`, outside the
-  project's `/resume` list. Nothing restores a team yet. `scripts/smoke-journal.ts`
+  project's `/resume` list. `scripts/smoke-journal.ts`
   and `scripts/smoke-member-sessions.ts` cover them.
 - Teams detach and reattach, the second step of durable teams (#72). A team
   keeps running through `/reload`, `/new`, `/resume`, `/fork` and `/tree`,
@@ -16,6 +16,13 @@
   reports and pending asks. `team_list` shows the other
   running teams, `dissolve_team` takes a `teamId`, and a new team can be
   convened where none is attached. `scripts/smoke-reattach.ts` covers it.
+- Revive after quit, the third step of durable teams (#72). A team whose pi
+  process has ended is offered where its session reached, and the new
+  `revive_team` tool brings it back in place: same id, record and worktrees,
+  members idle on their models with their own tools, nothing run or resent.
+  `dissolve_team` with a `teamId` also ends a dead team. `worktrees` prune now
+  keeps the trees of every team that is not dissolved. Copies for earlier
+  points and forks are not there yet. `scripts/smoke-revive.ts` covers it.
 - `teamwork-human-tasks` skill and `draw_tasks` tool (#70). A light
   companion to `team-strategy-assessment` makes offering the user work the
   default on every task, unless it is in a rush. When the user accepts,

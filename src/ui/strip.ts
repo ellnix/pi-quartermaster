@@ -26,7 +26,7 @@ export function stripLine(team: TeamView, selected: number, theme: Theme, width:
 		` ${theme.fg("dim", label)}  ${from > 0 ? theme.fg("dim", "‹ ") : ""}${items.slice(from, to).join("  ")}`;
 	let from = 0;
 	while (from < selected && visibleWidth(line(from, selected + 1)) >= width) from += 1;
-	const hint = selected >= 0 ? theme.fg("dim", "   enter open · esc back") : "";
+	const hint = selected >= 0 ? theme.fg("dim", "   enter open · ↑/esc back") : "";
 	return truncateToWidth(visibleWidth(line(from) + hint) <= width ? line(from) + hint : line(from), width, "…");
 }
 
@@ -111,12 +111,12 @@ export function mountStrip(ctx: ExtensionContext, key: KeyId, recordOf: () => st
 			select(members[0].name);
 		} else if (matchesKey(data, "right") || matchesKey(data, "down")) {
 			select(members[(at + 1) % members.length].name);
-		} else if (matchesKey(data, "left") || matchesKey(data, "up")) {
+		} else if (matchesKey(data, "left")) {
 			select(members[(at + members.length - 1) % members.length].name);
 		} else if (matchesKey(data, "enter")) {
 			open = true;
 			openMember(ctx, team, members[at].name, () => (open = false));
-		} else if (matchesKey(data, "escape") || matchesKey(data, key)) {
+		} else if (matchesKey(data, "escape") || matchesKey(data, "up") || matchesKey(data, key)) {
 			select(undefined);
 		} else {
 			// Anything else is meant for the prompt.

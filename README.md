@@ -107,7 +107,7 @@ engine report with the message, which wakes you through its own switch
 While a team is attached, a line under the editor shows its members and how
 each stands: `●` working, `○` idle, `✗` error, `†` dead. A dead team that can
 be revived here is shown too. Press `↓` on an empty prompt to select in it,
-arrows to move, `Enter` to open a member and `Esc` to go back.
+`←`/`→` to move, `Enter` to open a member and `↑` or `Esc` to go back.
 
 The member's view has five tabs: its conversation, live; its own task list,
 with each task's status and age; what it and the quartermaster wrote to each

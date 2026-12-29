@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+- `↑` leaves the member strip for the prompt, as `Esc` does; `←`/`→` move
+  along it.
 
 ## [0.7.0]
 ### Added

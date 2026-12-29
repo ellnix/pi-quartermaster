@@ -391,12 +391,16 @@ export class Fleet {
 	/** The roster, wiring and open sessions as they stand, for fleet/view.ts to read. */
 	inspect() {
 		return {
+			// Only the cleanup of a dissolved team runs without a journal.
+			dissolved: this.journal === undefined,
 			members: [...this.members.values()].map((m) => ({
 				name: m.name,
 				state: m.state,
 				note: m.note,
 				modelId: m.modelId,
 				sessionFile: sessionFileOf(m),
+				entryId: m.entryId ?? null,
+				placement: m.placement,
 				session: m.session,
 			})),
 			channels: [...this.channels.values()].map((c) => ({ id: c.id, name: c.name, from: c.from, to: c.to, closed: c.closed === true })),

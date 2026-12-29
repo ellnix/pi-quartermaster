@@ -100,7 +100,15 @@ const team = viewTeam(record);
 const broken = watchConversation(team, "alice", () => {
 	throw new Error("broken view");
 });
+// One that leaves at the first event must not cost the next one that event.
+let first = 0;
+const leave = watchConversation(team, "alice", () => {
+	first += 1;
+	leave!();
+});
+let heard: string | undefined;
 const stop = watchConversation(team, "alice", (event) => {
+	heard ??= `${event.type} ${first}`;
 	events.push(event.type);
 	const now = conversation(team, "alice");
 	if (event.type === "message_update") streamed ||= now.streaming?.role === "assistant";
@@ -123,6 +131,7 @@ ok("the reply arrives while watching", said(team, "alice").includes("ALL-DONE"))
 ok("the message being written is shown", streamed);
 ok("a message is in the conversation by the time its end is told", events.includes("message_end") && shownAtEnd);
 ok("a view that throws does not disturb the member", seen(viewTeam(record), "alice").note === undefined);
+ok("one that leaves during an event costs no other watcher that event", first === 1 && heard === "agent_start 1");
 broken!();
 stop!();
 
@@ -180,6 +189,10 @@ ok("nor to the quartermaster's session", parent.getEntries().length === 0);
 	ok("with what each was last doing", seen(t, "alice").was === "working" && seen(t, "bob").was === "unstarted" && seen(t, "alice").model === modelId);
 	const talk = conversation(t, "alice");
 	ok("its conversation is read from the file", !talk.live && said(t, "alice").includes("FIRST-NOTE") && !said(t, "alice").includes("ALL-DONE"));
+	const file = path.join(dead, "sessions", seen(t, "alice").sessionFile!);
+	const late = { type: "message", id: "late", parentId: seen(t, "alice").entryId, timestamp: new Date().toISOString(), message: { role: "user", content: "UNRECORDED", timestamp: 1 } };
+	fs.appendFileSync(file, `${JSON.stringify(late)}\n`);
+	ok("as far as a revive would resume it", !said(t, "alice").includes("UNRECORDED") && said(t, "alice") === JSON.stringify(talk.messages));
 	ok("which cannot be watched", watchConversation(t, "alice", () => {}) === undefined);
 	ok("one that never spoke is empty", conversation(t, "bob").messages.length === 0);
 	ok("its mail is there", letters(t).join() === "FIRST-NOTE" && mailboxes(t, "alice").length === 3);
@@ -196,10 +209,13 @@ await fleet.removeMember({ member: "alice", reason: "done", force: true });
 	const filed = conversation(t, "alice");
 	ok("its file holds the conversation it had open", !filed.live && JSON.stringify(filed.messages) === JSON.stringify(live));
 }
-await fleet.dissolve();
+const ending = fleet.dissolve();
+ok("a team being cleaned up is already dissolved", viewTeam(record).life === "dissolved");
+await ending;
 {
 	const t = viewTeam(record);
 	ok("a dissolved team is dissolved, not dead", t.life === "dissolved" && seen(t, "bob").state === "dissolved" && seen(t, "alice").state === "removed");
+	ok("with every mailbox closed", mailboxes(t, "bob").length === 3 && mailboxes(t, "bob").every((b) => b.closed));
 	ok("its conversations and mail are kept", said(t, "alice").includes("ALL-DONE") && letters(t).length === 5 && mailboxes(t, "alice")[0].id === "ask");
 }
 

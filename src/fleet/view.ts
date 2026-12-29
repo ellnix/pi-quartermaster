@@ -39,6 +39,10 @@ export interface MemberView {
 	model?: string;
 	/** Basename under `<record>/sessions/`; the file appears with the first turn. */
 	sessionFile?: string;
+	/** Where in that file the team last knew it to be; null while nothing is on disk. */
+	entryId: string | null;
+	/** Where it works, when that is not the user's own tree. */
+	cwd?: string;
 }
 
 export interface TeamView {
@@ -51,11 +55,14 @@ export interface TeamView {
 
 const fleetOf = (recordPath: string): Fleet | undefined => runningFleets().find((fleet) => fleet.record === recordPath);
 
-/** The team of a record as it stands now. Throws when it has to be read from a journal that cannot be. */
+/**
+ * The team of a record as it stands now; `recordPath` as `Fleet.record` or
+ * `recordDir` give it. Throws when the journal is needed and cannot be read.
+ */
 export function viewTeam(recordPath: string): TeamView {
 	const fleet = fleetOf(recordPath);
 	const team = fleet ? fleet.inspect() : replay(readJournal(recordPath));
-	const life = !("dissolved" in team) ? "running" : team.dissolved ? "dissolved" : otherOwner(recordPath) ? "elsewhere" : "dead";
+	const life = team.dissolved ? "dissolved" : fleet ? "running" : otherOwner(recordPath) ? "elsewhere" : "dead";
 	return {
 		recordPath,
 		life,
@@ -70,9 +77,18 @@ export function viewTeam(recordPath: string): TeamView {
 				note: m.note,
 				model: m.modelId,
 				sessionFile: m.sessionFile,
+				entryId: m.entryId ?? null,
+				cwd: m.placement?.cwd,
 			};
 		}),
-		channels: team.channels.map(({ id, name, from, to, closed }) => ({ id, name, from, to, closed })),
+		channels: team.channels.map(({ id, name, from, to, closed }) => ({
+			id,
+			name,
+			from,
+			to,
+			// The tombstone is a journal's last word, so it never says they closed.
+			closed: closed || life === "dissolved",
+		})),
 	};
 }
 
@@ -123,6 +139,7 @@ export function mailboxes(team: TeamView, member: string): Mailbox[] {
 		.sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
 }
 
+/** The messages are the session's own objects, its model's context: never change one. */
 export interface Conversation {
 	messages: readonly AgentMessage[];
 	/** The message being written right now. */
@@ -134,34 +151,44 @@ export interface Conversation {
 const sessionOf = (team: TeamView, member: string) =>
 	fleetOf(team.recordPath)?.inspect().members.find((m) => m.name === member)?.session;
 
-/** A member's conversation as its model has it: what was compacted away shows as the summary. */
+/**
+ * A member's conversation as its model has it: what was compacted away shows
+ * as the summary. From a file it goes as far as `team` says the member got,
+ * which is where a revive resumes it, not to wherever the file ends.
+ */
 export function conversation(team: TeamView, member: string): Conversation {
 	const session = sessionOf(team, member);
 	if (session) return { messages: [...session.messages], streaming: session.state.streamingMessage, live: true };
-	const name = team.members.find((m) => m.name === member)?.sessionFile;
-	let text = "";
-	try {
-		if (name) text = fs.readFileSync(path.join(memberSessionsDir(team.recordPath), path.basename(name)), "utf8");
-	} catch (err) {
-		// It never got to its first turn.
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-	}
-	const entries = parseSessionEntries(text);
+	const { sessionFile, entryId } = team.members.find((m) => m.name === member) ?? {};
+	if (!sessionFile || !entryId) return { messages: [], live: false };
+	const entries = parseSessionEntries(fs.readFileSync(path.join(memberSessionsDir(team.recordPath), path.basename(sessionFile)), "utf8"));
 	migrateSessionEntries(entries);
-	return { messages: buildSessionContext(entries.filter((e): e is SessionEntry => e.type !== "session")).messages, live: false };
+	return { messages: buildSessionContext(entries.filter((e): e is SessionEntry => e.type !== "session"), entryId).messages, live: false };
 }
 
 /**
  * Hear of every event in a member's open session; undefined when it has none.
- * Returns the unsubscribe. A session closes without an event, so whether the
- * member is still there is for `viewTeam` to say.
+ * Returns the unsubscribe. The listener runs inside the member's run: it must
+ * be synchronous and quick, and change nothing it is given. A session closes
+ * without an event, so whether the member is still there is for `viewTeam` to
+ * say.
  */
 export function watchConversation(team: TeamView, member: string, listener: (event: AgentSessionEvent) => void): (() => void) | undefined {
-	return sessionOf(team, member)?.subscribe((event) => {
+	let stopped = false;
+	const unsubscribe = sessionOf(team, member)?.subscribe((event) => {
+		if (stopped) return;
 		try {
 			listener(event);
 		} catch {
 			// pi lets a listener's error into the run: a broken view must not stop a member.
 		}
 	});
+	return (
+		unsubscribe &&
+		(() => {
+			stopped = true;
+			// Leaving in the middle of an event would make pi skip the next listener.
+			queueMicrotask(unsubscribe);
+		})
+	);
 }

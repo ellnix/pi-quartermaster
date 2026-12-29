@@ -94,8 +94,9 @@ export function viewTeam(recordPath: string): TeamView {
 
 /**
  * How long the journal is of a team that does not run here: until that
- * changes, `viewTeam` has nothing new. Undefined for one that does, which is
- * cheap to look at. Throws as `viewTeam` does.
+ * changes, `viewTeam` has nothing new, except that a team `elsewhere` is dead
+ * once its process ends, which no journal tells. Undefined for a team that
+ * runs here, which is cheap to look at. Throws as `viewTeam` does.
  */
 export function journalLength(recordPath: string): number | undefined {
 	return fleetOf(recordPath) ? undefined : fs.statSync(journalFile(recordPath)).size;

@@ -309,6 +309,9 @@ try {
 	fs.renameSync(journal, `${journal}.away`);
 	fs.writeFileSync(journal, "");
 	await until("the strip of an unreadable team to go", () => strip() === undefined);
+	// Unreadable at its own length too, so that the length does not tell when it is back.
+	fs.writeFileSync(journal, "x".repeat(fs.statSync(`${journal}.away`).size));
+	await sleep(1100);
 	fs.renameSync(`${journal}.away`, journal);
 	await until("the strip to come back", () => strip()?.startsWith(" team (dead)") === true);
 	ok("a team that could not be read for a moment comes back", true);

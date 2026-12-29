@@ -601,6 +601,16 @@ leaves the team dead but revivable (below). A second
 - A report is read once `read_channel "reports"` has returned it; a tailed
   read leaves older reports unread.
 
+**Looking at a team** — `src/fleet/view.ts` (#78): what the user can see of
+a team, read-only. `viewTeam(record)` gives each member's state, note and
+model: from the fleet when the team runs in this process, otherwise from
+its journal, where a team no live process owns is `dead`. Per member there
+is the conversation (the open session, which can be watched, or the session
+file), the correspondence with the quartermaster (its messages, reports and
+asks by time), and the mailboxes, the latest to get a message first. The
+session object is never handed out, and files are parsed rather than opened
+through pi, which may rewrite them.
+
 ---
 
 ## Permissions

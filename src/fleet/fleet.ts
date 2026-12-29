@@ -388,6 +388,21 @@ export class Fleet {
 		return [...this.members.values()].filter((m) => m.state !== "removed").map((m) => ({ name: m.name, state: m.state }));
 	}
 
+	/** The roster, wiring and open sessions as they stand, for fleet/view.ts to read. */
+	inspect() {
+		return {
+			members: [...this.members.values()].map((m) => ({
+				name: m.name,
+				state: m.state,
+				note: m.note,
+				modelId: m.modelId,
+				sessionFile: sessionFileOf(m),
+				session: m.session,
+			})),
+			channels: [...this.channels.values()].map((c) => ({ id: c.id, name: c.name, from: c.from, to: c.to, closed: c.closed === true })),
+		};
+	}
+
 	/** Append one change. A failure ends the journaling, never the team's work. */
 	private journalAppend(change: Change): void {
 		if (!this.journal || this.journalFault) return;
@@ -426,7 +441,7 @@ export class Fleet {
 				removedAt: m.removedAt,
 				removedReason: m.removedReason,
 				sessionId: m.manager?.getSessionId() ?? m.stored?.id,
-				sessionFile: m.manager?.getSessionFile() ? path.basename(m.manager.getSessionFile()!) : m.stored?.file,
+				sessionFile: sessionFileOf(m),
 			})),
 			channels: [...this.channels.values()].map((c) => ({
 				id: c.id,
@@ -2238,6 +2253,12 @@ export class Fleet {
 		this.channels.clear();
 		return dissolved;
 	}
+}
+
+/** The basename of a member's session file, whether or not it is on disk yet. */
+function sessionFileOf(member: FleetMember): string | undefined {
+	const file = member.manager?.getSessionFile();
+	return file ? path.basename(file) : member.stored?.file;
 }
 
 /** A revived member's first input carries the task it never got to. */

@@ -42,7 +42,8 @@ team/authority.jsonc              # which tool categories the quartermaster
 Project overrides live in `.pi/agents/` and `.pi/team/` — optional, and
 fine to never use.
 
-`node scripts/refresh-scores.cjs [provider ...]` prints suggested cost
+`npx tsx scripts/smoke-view.ts              # team view read model check (faux provider)
+node scripts/refresh-scores.cjs [provider ...]` prints suggested cost
 priors from public catalog data. It never writes your files.
 
 ## Use

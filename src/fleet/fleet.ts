@@ -54,8 +54,9 @@ import { validateSpec, type SpecDef } from "../config/spec.ts";
 import { drawForSpec, type Candidate } from "../matching/matcher.ts";
 import type { EvidenceStore } from "../matching/evidence.ts";
 import type { Overrides } from "../matching/overrides.ts";
-import { createJournal, type Change, type Origin, type QueuedMessage, type TeamJournal } from "./journal.ts";
-import { newMemberSession } from "./member-session.ts";
+import { createJournal, reopenJournal, type Change, type Origin, type QueuedMessage, type Revision, type RevisionMember, type TeamJournal } from "./journal.ts";
+import { newMemberSession, openMemberSession } from "./member-session.ts";
+import { claimTeam } from "./owner.ts";
 import type { TeamOwner } from "./registry.ts";
 import { NotGitError, WorktreeManager, type Placement } from "./worktrees.ts";
 import { crewmanTools, type CrewHooks, type DeliveryDisposition, type ReportEntry, type SendReceipt } from "./crewman.ts";
@@ -110,6 +111,8 @@ interface FleetMember {
 	tools?: string[];
 	/** The task it was convened or added with. */
 	task?: string;
+	/** A revived member's recorded session, kept while it has no open one. */
+	stored?: { id?: string; file?: string };
 	/** Last sampled leaf of the session file and HEAD of the worktree. */
 	entryId?: string | null;
 	headSha?: string | null;
@@ -161,6 +164,9 @@ interface OpenChannel {
 /** Tools a member gets when its agent file grants none: read-only. */
 const DEFAULT_TOOLS = ["read", "ls", "find", "grep"];
 
+/** A revived member's note until it runs again. */
+const INTERRUPTED = "interrupted mid-run when pi quit — message it to continue";
+
 /**
  * Steering messages one run may take before further steers are queued as
  * follow-ups. A steer is delivered before the next model call, so two working
@@ -198,6 +204,8 @@ export class Fleet {
 	private journal?: TeamJournal;
 	/** What the journal last said, per subject: only changes are appended. */
 	private journaled = new Map<string, string>();
+	/** Set while members are being rebuilt: a partial roster must not be journaled. */
+	private restoring = false;
 	/** Why the journal stopped; the team works on, and team_list says so. */
 	private journalFault?: string;
 	private unwatchRecord?: () => void;
@@ -326,13 +334,19 @@ export class Fleet {
 		};
 		// Synchronous, so the team counts as convened before anything is awaited.
 		const journal = createJournal({ cwd, repoRoot: gitLine(cwd, "--show-toplevel") ?? undefined, origin });
+		this.reportsSeen.clear();
 		this.owner = { sessionId: origin.sessionId, sessionFile: origin.sessionFile, nodeId: origin.nodeId };
+		this.takeOver(journal);
+	}
+
+	/** Own a team and write its journal from here on. */
+	private takeOver(journal: TeamJournal): void {
+		claimTeam(journal.recordPath);
 		this.journal = journal;
 		this.teamId = journal.teamId;
 		this.recordPath = journal.recordPath;
 		this.journaled.clear();
 		this.journalFault = undefined;
-		this.reportsSeen.clear();
 		this.unwatchRecord = watchAppends(journal.recordPath, (file, endByte) =>
 			this.journalAppend({ type: "log_appended", file: file.split(path.sep).join("/"), endByte }),
 		);
@@ -378,7 +392,7 @@ export class Fleet {
 
 	/** Journal whatever changed in the roster, the wiring, the members and their inboxes. */
 	private checkpoint(): void {
-		if (!this.journal) return;
+		if (!this.journal || this.restoring) return;
 		const record = (key: string, change: Change): void => {
 			const text = JSON.stringify(change);
 			if (this.journaled.get(key) === text) return;
@@ -403,8 +417,8 @@ export class Fleet {
 				addedAt: m.addedAt,
 				removedAt: m.removedAt,
 				removedReason: m.removedReason,
-				sessionId: m.manager?.getSessionId(),
-				sessionFile: m.manager?.getSessionFile() && path.basename(m.manager.getSessionFile()!),
+				sessionId: m.manager?.getSessionId() ?? m.stored?.id,
+				sessionFile: m.manager?.getSessionFile() ? path.basename(m.manager.getSessionFile()!) : m.stored?.file,
 			})),
 			channels: [...this.channels.values()].map((c) => ({
 				id: c.id,
@@ -438,6 +452,7 @@ export class Fleet {
 
 	/** Note where the member's transcript and branch stand now. */
 	private sample(member: FleetMember, opts: { head?: boolean } = {}): void {
+		if (!member.manager && member.stored) return;
 		const file = member.manager?.getSessionFile();
 		// An entry counts only once it is on disk: pi holds setup entries back.
 		member.entryId = file && fs.existsSync(file) ? member.manager!.getLeafId() : null;
@@ -644,36 +659,12 @@ export class Fleet {
 			}
 			member.placement = placement;
 
-			process.env[CHILD_MARKER] = "1";
 			let session: AgentSession;
 			let manager: SessionManager;
 			try {
-				// The SDK's tools allowlist filters custom tools too, so the
-				// crewman channels must be named in it explicitly. The agent
-				// file's tools list governs built-ins; the engine always grants
-				// the channels — a member cannot be stripped of reporting.
-				const hooks: CrewHooks = {
-					onSend: (mailbox, body, wait) => this.routeSend(member, mailbox, body, wait),
-					onAsk: (tool, args, why, signal) => this.registerAsk(member, tool, args, why, signal),
-					isActive: () => member.state !== "removed" && member.state !== "dissolved",
-					workspace: () =>
-						member.placement && member.placement.mode !== "shared"
-							? { branch: member.placement.branch, worktree: member.placement.path }
-							: undefined,
-				};
-				const tools = crewmanTools(member.name, this.recordPath!, hooks);
-				const allowlist = [...new Set([...(agent.tools ?? DEFAULT_TOOLS), ...tools.map((t) => t.name)])];
 				const cwd = placement?.cwd ?? this.ctx.cwd;
 				manager = newMemberSession(this.recordPath!, cwd);
-				member.tools = allowlist;
-				const created = await createAgentSession({
-					cwd,
-					model,
-					tools: allowlist,
-					customTools: tools,
-					sessionManager: manager,
-				});
-				session = created.session;
+				session = await this.createChild(member, manager, model, cwd);
 			} catch (err) {
 				fail(`child session failed to start: ${String(err)}`);
 				// A tree made for a member that never started must not linger.
@@ -682,8 +673,6 @@ export class Fleet {
 					warnings.push(...(await this.trees.remove(placement, { discardDirty: true })));
 				}
 				return;
-			} finally {
-				delete process.env[CHILD_MARKER];
 			}
 
 			// Armed until started: session and model exist, no run, no tokens.
@@ -700,6 +689,163 @@ export class Fleet {
 		this.creationChain = creation.catch(() => {});
 		await creation;
 		return result;
+	}
+
+	/**
+	 * The member's session, new or reopened. Model, allowlist and crewman
+	 * tools are passed every time: left out, pi would give a reopened session
+	 * its default tools, write tools included.
+	 */
+	private async createChild(
+		member: FleetMember,
+		manager: SessionManager,
+		model: NonNullable<ReturnType<ExtensionToolContext["modelRegistry"]["find"]>>,
+		cwd: string,
+	): Promise<AgentSession> {
+		// The SDK's tools allowlist filters custom tools too, so the
+		// crewman channels must be named in it explicitly. The agent
+		// file's tools list governs built-ins; the engine always grants
+		// the channels — a member cannot be stripped of reporting.
+		const hooks: CrewHooks = {
+			onSend: (mailbox, body, wait) => this.routeSend(member, mailbox, body, wait),
+			onAsk: (tool, args, why, signal) => this.registerAsk(member, tool, args, why, signal),
+			isActive: () => member.state !== "removed" && member.state !== "dissolved",
+			workspace: () =>
+				member.placement && member.placement.mode !== "shared"
+					? { branch: member.placement.branch, worktree: member.placement.path }
+					: undefined,
+		};
+		const tools = crewmanTools(member.name, this.recordPath!, hooks);
+		member.tools ??= [...new Set([...(member.agent.tools ?? DEFAULT_TOOLS), ...tools.map((t) => t.name)])];
+		process.env[CHILD_MARKER] = "1";
+		try {
+			const created = await createAgentSession({ cwd, model, tools: member.tools, customTools: tools, sessionManager: manager });
+			return created.session;
+		} finally {
+			delete process.env[CHILD_MARKER];
+		}
+	}
+
+	/**
+	 * Bring a team whose process ended back in place: same id, record and
+	 * worktrees, every member idle on its recorded model. Nothing runs and
+	 * nothing is resent until someone sends a message. The team counts as
+	 * convened from the moment this is called.
+	 */
+	async revive(recordPath: string, team: Revision): Promise<string[]> {
+		const warnings: string[] = [];
+		const journal = reopenJournal(recordPath);
+		if (fs.existsSync(team.created.cwd)) this.trees = new WorktreeManager(team.created.cwd, this.trees.config);
+		this.restoring = true;
+		this.owner = { sessionId: team.reached.sessionId, sessionFile: team.created.origin.sessionFile, nodeId: team.reached.nodeId };
+		this.takeOver(journal);
+		this.reportsSeen = new Set(team.reportsRead);
+		for (const c of team.channels) {
+			const template = { name: c.name, description: c.description, preamble: c.preamble, source: "user" as const, filePath: "" };
+			this.channels.set(c.id, { id: c.id, name: c.name, template, from: c.from, to: c.to, closed: c.closed });
+		}
+		for (const saved of team.members) this.members.set(saved.name, restoredMember(saved));
+		this.denyPendingAsks("denied: pi quit while this ask was waiting");
+		try {
+			// Roster order is spawn order, so a tree's owner comes before the members attached to it.
+			for (const saved of team.members) await this.reopen(this.members.get(saved.name)!, saved, team.created.cwd, warnings);
+		} finally {
+			this.restoring = false;
+		}
+		this.checkpoint();
+		return warnings;
+	}
+
+	/** Give a restored member its session back; on failure it stays, in error, with the reason. */
+	private async reopen(member: FleetMember, saved: RevisionMember, teamCwd: string, warnings: string[]): Promise<void> {
+		// Removed, or never had a session: history, restored as it was.
+		if (member.state === "removed" || !saved.sessionFile) return;
+		const fail = (why: string): void => {
+			member.state = "error";
+			member.note = `not revived: ${why}`;
+			warnings.push(`${member.name} ${member.note}`);
+		};
+		const problem = member.modelId ? this.modelProblem(member.modelId) : "it has no recorded model";
+		// The team is attached once revived, so the retry is from a new process.
+		if (problem) return fail(`${problem} — once it is available, quit pi and revive the team again`);
+		const slash = member.modelId!.indexOf("/");
+		const model = this.ctx.modelRegistry.find(member.modelId!.slice(0, slash), member.modelId!.slice(slash + 1))!;
+		const tree = member.placement;
+		const cwd = tree && tree.mode !== "shared" ? tree.cwd : teamCwd;
+		try {
+			if (tree?.mode === "per-member" && !member.treeReleased && !fs.existsSync(tree.path)) {
+				await this.trees.restore(tree);
+				this.lostWork(member, tree, warnings);
+			}
+			if (!fs.existsSync(cwd)) return fail(`its working directory ${cwd} is gone`);
+			let manager: SessionManager;
+			if (saved.entryId) {
+				manager = openMemberSession(this.recordPath!, saved.sessionFile, cwd);
+				if (!manager.getEntry(saved.entryId)) return fail(`its transcript has lost entry ${saved.entryId}`);
+				// Where the journal last saw it, not wherever the file ends.
+				manager.branch(saved.entryId);
+			} else {
+				// Nothing was ever on disk: it starts over from its task.
+				manager = newMemberSession(this.recordPath!, cwd);
+			}
+			const session = await this.createChild(member, manager, model, cwd);
+			member.session = session;
+			member.manager = manager;
+			member.stored = undefined;
+			if (saved.entryId) {
+				member.state = "idle";
+			} else {
+				member.state = "unstarted";
+				// The task goes out with its first message, so its queued copy goes.
+				const task = `task:${member.name}`;
+				member.pendingDelivery = member.pendingDelivery.filter((m) => !m.ids.includes(task));
+				member.inFlight = member.inFlight?.filter((m) => !m.ids.includes(task));
+			}
+			const cutOff = saved.state === "working" || saved.note === INTERRUPTED || (saved.entryId !== null && saved.inFlight.length > 0);
+			member.note = cutOff ? INTERRUPTED : undefined;
+			if (member.inFlight?.length) {
+				warnings.push(
+					`${member.name}: ${member.inFlight.flatMap((m) => m.ids).join(", ")} may or may not have reached it — not resent; send again if needed`,
+				);
+				// Said once; kept, it would mark the member interrupted at every revive.
+				member.inFlight = [];
+			}
+			this.sample(member, { head: true });
+			this.observe(member, session);
+		} catch (err) {
+			fail(String(err));
+		}
+	}
+
+	/** Tell everyone who worked in a re-added tree that only its commits came back. */
+	private lostWork(owner: FleetMember, tree: Placement, warnings: string[]): void {
+		warnings.push(`${owner.name}: its worktree was gone and has been checked out again from ${tree.branch}; uncommitted changes are lost`);
+		for (const member of this.members.values()) {
+			if (member.state === "removed" || member.placement?.path !== tree.path) continue;
+			member.notices.push(
+				`The worktree ${tree.path} was lost and checked out again from branch ${tree.branch}. Anything uncommitted in it is gone: check before relying on it.`,
+			);
+		}
+	}
+
+	/**
+	 * End a team whose process is gone: tombstone first, then remove its
+	 * worktrees as a live dissolve would. No session or model is needed.
+	 */
+	async dissolveStored(recordPath: string, team: Revision): Promise<TeamStatus> {
+		this.takeOver(reopenJournal(recordPath));
+		// Git runs where the team's trees were made.
+		if (fs.existsSync(team.created.cwd)) this.trees = new WorktreeManager(team.created.cwd, this.config.worktrees);
+		for (const saved of team.members) this.members.set(saved.name, restoredMember(saved));
+		this.denyPendingAsks("denied: the team was dissolved");
+		return this.dissolve();
+	}
+
+	/** Asks of a process that is gone have no one waiting on them. */
+	private denyPendingAsks(note: string): void {
+		for (const ask of pendingAsks(this.recordPath!)) {
+			appendResolution(this.recordPath!, { ts: Date.now(), id: ask.id, approve: false, by: "quartermaster", note });
+		}
 	}
 
 	/**
@@ -755,6 +901,7 @@ export class Fleet {
 		switch (event.type) {
 			case "agent_start": {
 				member.runs = (member.runs ?? 0) + 1;
+				if (member.note === INTERRUPTED) member.note = undefined;
 				// The start that was admitted announced itself: its settle will be
 				// a real run end.
 				if ((member.pendingStarts ?? 0) > 0) member.pendingStarts = (member.pendingStarts ?? 0) - 1;
@@ -1263,7 +1410,7 @@ export class Fleet {
 			return { ok: false, message: `${memberName} was removed from the team — it can no longer receive messages` };
 		}
 		if (!member.session) {
-			return { ok: false, message: `${memberName} has no session (its spawn failed) — nothing was sent` };
+			return { ok: false, message: `${memberName} has no session (${member.note ?? "its spawn failed"}) — nothing was sent` };
 		}
 		const asSteer = steer && this.steerBudgetLeft(member) > 0;
 		const entry = appendChannel(this.recordPath!, "quartermaster", {
@@ -1345,7 +1492,7 @@ export class Fleet {
 		// member gets the whole current picture in its standing instructions.
 		const notices = recipient.notices.splice(0);
 		const preface = notices.length > 0 && recipient.state !== "unstarted"
-			? `CHANNEL CHANGES since you last heard from the Quartermaster:\n${notices.map((n) => `- ${n}`).join("\n")}\n\n`
+			? `CHANGES since you last heard from the Quartermaster:\n${notices.map((n) => `- ${n}`).join("\n")}\n\n`
 			: "";
 		const text = `${preface}${framing}\n${body}`;
 		const ids = id ? [`${channel}:${id}`] : [];
@@ -1376,7 +1523,7 @@ export class Fleet {
 			}
 			if (recipient.state === "unstarted") {
 				// Nothing to steer yet: the first input starts the member.
-				this.startMember(recipient, text, ids);
+				this.startMember(recipient, withTask(recipient, text), ids);
 				return "started";
 			}
 			// Idle or errored: the steer starts a run and is its first input.
@@ -1397,7 +1544,7 @@ export class Fleet {
 		}
 		if (recipient.state === "unstarted") {
 			// First input starts the member.
-			this.startMember(recipient, outgoing, outgoingIds);
+			this.startMember(recipient, withTask(recipient, outgoing), outgoingIds);
 			return "started";
 		}
 		// Idle or errored: a fresh run. On the SDK's ordering refusal the whole
@@ -1966,6 +2113,39 @@ export class Fleet {
 		this.channels.clear();
 		return dissolved;
 	}
+}
+
+/** A revived member's first input carries the task it never got to. */
+function withTask(member: FleetMember, text: string): string {
+	return member.task ? `${member.task}\n\n${text}` : text;
+}
+
+/** A member as the journal has it, without a session. */
+function restoredMember(saved: RevisionMember): FleetMember {
+	return {
+		name: saved.name,
+		agent: saved.agent,
+		tools: saved.tools,
+		spec: saved.spec,
+		modelId: saved.modelId,
+		modelSource: saved.modelSource,
+		modelOverride: saved.modelOverride,
+		task: saved.task,
+		placement: saved.placement,
+		treeReleased: saved.treeReleased,
+		addedAt: saved.addedAt,
+		removedAt: saved.removedAt,
+		removedReason: saved.removedReason,
+		stored: { id: saved.sessionId, file: saved.sessionFile },
+		entryId: saved.entryId,
+		headSha: saved.headSha,
+		runs: saved.runs,
+		state: saved.state ?? "error",
+		note: saved.note,
+		pendingDelivery: saved.pending,
+		inFlight: saved.inFlight,
+		notices: saved.notices,
+	};
 }
 
 /** One line of `git rev-parse`, or null outside a repository or without a commit. */

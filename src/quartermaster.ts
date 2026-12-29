@@ -29,6 +29,7 @@ import {
 } from "./fleet/wake.ts";
 import { formatTaskAge, type TaskStatus } from "./fleet/record.ts";
 import { attachedFleet, reachedEntry, runningFleets } from "./fleet/registry.ts";
+import { revivable } from "./fleet/catalog.ts";
 import { pendingAsks } from "./fleet/record.ts";
 import { drawTasksText } from "./draw-tasks.ts";
 import {
@@ -71,7 +72,7 @@ function ackText(ack: Ack): { content: { type: "text"; text: string }[]; details
 export function teamText(status: TeamStatus): { content: { type: "text"; text: string }[]; details: unknown } {
 	const lines: string[] = [];
 	if (!status.convened) {
-		lines.push(status.others?.length ? "No team is attached here." : "No team is convened.");
+		lines.push(status.others?.length || status.stored?.length ? "No team is attached here." : "No team is convened.");
 		const avail = status.available;
 		if (avail && avail.agents.length > 0) {
 			lines.push("", "Agents you can convene (pick by description; each has its own tools and spec):");
@@ -128,6 +129,19 @@ export function teamText(status: TeamStatus): { content: { type: "text"; text: s
 					? "    reattaches when /tree returns to the point it reached in this session, or anywhere after it"
 					: `    reattaches when its session is resumed: ${team.session ?? "unknown"}`,
 			);
+		}
+	}
+	if (status.stored?.length) {
+		lines.push("", "Teams from before pi quit:");
+		for (const team of status.stored) {
+			lines.push(`- ${team.teamId}: ${team.members.map((m) => m.name).join(", ") || "no members"}`);
+			if (team.pid !== undefined) lines.push(`    runs in another pi process (pid ${team.pid})`);
+			else if (team.standing === "here") lines.push("    revive_team brings it back here, worktrees as they were; dissolve_team with its teamId ends it");
+			else {
+				lines.push(
+					`    reached another point of this history: copies for earlier nodes and forks are not supported yet (step 4). Revive it in ${team.session ?? "its session"}`,
+				);
+			}
 		}
 	}
 	for (const w of status.warnings) {
@@ -318,10 +332,19 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		attachedFleet(ctx.sessionManager)?.reach(reachedEntry(ctx.sessionManager.getBranch()));
 	};
 
+	// Revival is offered, never done unasked. In the footer: a notice line is
+	// lost when pi redraws the transcript.
+	const offer = (ctx: ExtensionContext, attached: boolean): void => {
+		if (!ctx.hasUI) return;
+		const dead = attached ? undefined : revivable(ctx.sessionManager)[0];
+		ctx.ui.setStatus("quartermaster-revive", dead && `team ${dead.teamId} can be revived (revive_team)`);
+	};
+
 	// Attach whichever running team belongs where the session now stands, and
 	// let go of the rest: they work on, without wakes.
 	const reconcile = (ctx: ExtensionContext): void => {
 		const mine = attachedFleet(ctx.sessionManager);
+		offer(ctx, mine !== undefined);
 		for (const fleet of runningFleets()) if (fleet !== mine) fleet.attached = false;
 		if (!mine) return wake.stop();
 		// Asking the engine for the wake source also hands the team this context.
@@ -408,7 +431,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		}),
 		execute: async (_id, params: ConveneInput, _sig, _up, ctx) => {
 			const status = await getEngine(ctx).convene(params);
-			followTeam(engine);
+			reconcile(ctx);
 			const result = teamText(status);
 			const note = status.convened ? waitingNote(engine?.wakeSource()?.policy ?? null) : "";
 			if (note) result.content[0].text += `\n\n${note}`;
@@ -711,6 +734,23 @@ export default function quartermaster(pi: ExtensionAPI): void {
 	});
 
 	pi.registerTool({
+		name: "revive_team",
+		label: "Revive team",
+		description:
+			"Bring back a team that was running when pi quit, where team_list offers it: same team id, record and " +
+			"worktrees, members idle on the models they had. Nothing runs and nothing is resent until you message a " +
+			"member. Only offer or call it for the user's benefit when the work is still wanted.",
+		parameters: Type.Object({
+			teamId: Type.Optional(Type.String({ description: "The team to revive, from team_list. Omit when only one is offered." })),
+		}),
+		execute: async (_id, params: { teamId?: string }, _sig, _up, ctx) => {
+			const ack = await getEngine(ctx).revive(params.teamId);
+			reconcile(ctx);
+			return ackText(ack);
+		},
+	});
+
+	pi.registerTool({
 		name: "dissolve_team",
 		label: "Dissolve team",
 		description:
@@ -718,9 +758,9 @@ export default function quartermaster(pi: ExtensionAPI): void {
 			"practice: rate every member first (rate_member) — a dissolution without " +
 			"ratings wastes the session's evidence. The record persists; reconvening " +
 			"draws fresh models with the record as the blackboard. Without teamId it dissolves the " +
-			"attached team; team_list names the other running teams.",
+			"attached team; team_list names the others, running or from before pi quit.",
 		parameters: Type.Object({
-			teamId: Type.Optional(Type.String({ description: "A running team to dissolve, from team_list. Omit for the attached one." })),
+			teamId: Type.Optional(Type.String({ description: "A team to dissolve, from team_list, running or not. Omit for the attached one." })),
 		}),
 		execute: async (_id, params: { teamId?: string }, _sig, _up, ctx) => {
 			const status = await getEngine(ctx).dissolve(params.teamId);

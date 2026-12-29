@@ -47,7 +47,8 @@ import { appendRating, appendRevision, findRating, type RatingEntry } from "./ma
 import { loadOverrides, setCostOverride, setScoreOverride, type Overrides } from "./matching/overrides.ts";
 import { outcomeBand, ratingProblem } from "./matching/rating.ts";
 import { Fleet } from "./fleet/fleet.ts";
-import { attachedFleet, registerFleet, runningFleets } from "./fleet/registry.ts";
+import { attachedFleet, reachedEntry, registerFleet, runningFleets } from "./fleet/registry.ts";
+import { revivable, standing, storedTeams, undissolvedTeams } from "./fleet/catalog.ts";
 import { appendResolution, classifyForDisplay, pendingAsks, readChannelLog, readReports } from "./fleet/record.ts";
 import { classifyAsk } from "./config/authority.ts";
 
@@ -80,22 +81,52 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 				here: f.owner.sessionId === state.ctx.sessionManager?.getSessionId?.(),
 				session: f.owner.sessionFile ?? f.owner.sessionId,
 			}));
-	// "No team" would invite a duplicate when one is merely detached.
-	const noTeam = (otherwise: string): string =>
-		runningFleets().length > 0
-			? "no team is attached here, but one is still running detached — see team_list for how to return to it; do not convene a duplicate"
-			: otherwise;
+	const stored = () =>
+		storedTeams().flatMap((s) => {
+			const where = standing(s, state.ctx.sessionManager);
+			if (where === "unrelated") return [];
+			return [
+				{
+					teamId: s.teamId,
+					members: s.team.members.filter((m) => m.state !== "removed").map((m) => ({ name: m.name, state: m.state ?? "error" })),
+					standing: where,
+					pid: s.pid,
+					session: s.team.created.origin.sessionFile ?? s.team.reached.sessionId,
+				},
+			];
+		});
+	// "No team" would invite a duplicate when one is merely detached or dead.
+	const noTeam = (otherwise: string): string => {
+		if (runningFleets().length > 0) {
+			return "no team is attached here, but one is still running detached — see team_list for how to return to it; do not convene a duplicate";
+		}
+		if (revivable(state.ctx.sessionManager).length > 0) {
+			return "no team is attached here, but one from before pi quit can be revived — revive_team brings it back; do not convene a duplicate";
+		}
+		return otherwise;
+	};
+	// Why there is nothing for revive_team to do.
+	const unrevivable = (teamId?: string): string => {
+		if (teamId && runningFleets().some((f) => f.id === teamId)) return `team ${teamId} is still running: there is nothing to revive`;
+		const found = storedTeams().find((s) =>
+			teamId ? s.teamId === teamId : standing(s, state.ctx.sessionManager) !== "unrelated",
+		);
+		if (!found) return teamId ? `no team ${teamId} to revive: it is unknown or dissolved` : "no team to revive here";
+		if (found.pid !== undefined) return `team ${found.teamId} runs in another pi process (pid ${found.pid}): it can only be handled there`;
+		return `team ${found.teamId} cannot be revived from here: it belongs to another point. Copies for earlier nodes and forks are not supported yet (step 4 of #72); revive it in its own session (${found.team.created.origin.sessionFile ?? found.team.reached.sessionId}), at or after the point it reached.`;
+	};
 
 	return composeEngine({
 		status: async (): Promise<TeamStatus> => {
 			const fleet = attached();
 			if (fleet) {
-				return { ...fleet.status(configWarnings(state)), others: others(fleet) };
+				return { ...fleet.status(configWarnings(state)), others: others(fleet), stored: stored() };
 			}
 			const { config } = state;
 			return {
 				convened: false,
 				others: others(null),
+				stored: stored(),
 				available: {
 					agents: [...config.agents.values()].map((a) => ({
 						name: a.name,
@@ -151,10 +182,39 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			return result;
 		},
 
+		revive: async (teamId?: string): Promise<Ack> => {
+			const current = attached();
+			if (current) return { ok: false, message: `team ${current.id} is attached here: dissolve it before reviving another` };
+			const session = state.ctx.sessionManager;
+			const target = revivable(session).find((s) => !teamId || s.teamId === teamId);
+			if (!target) return { ok: false, message: unrevivable(teamId) };
+			const fleet = new Fleet(state.ctx, state.config, state.evidence, state.overrides);
+			// Convened as soon as the call starts, like convene: register it then.
+			const result = fleet.revive(target.recordPath, target.team);
+			if (fleet.convened) registerFleet(fleet);
+			const warnings = await result;
+			fleet.reach(reachedEntry(session.getBranch()));
+			const members = fleet.status().members.filter((m) => m.state !== "removed");
+			const unread = fleet.unreadReports().length;
+			return {
+				ok: true,
+				message: [
+					`revived team ${fleet.id}. Nothing runs until you message a member.`,
+					...members.map((m) => `- ${m.name} [${m.state === "unstarted" ? "idle (not started)" : m.state}]${m.note ? ` ${m.note}` : ""}`),
+					...(unread > 0 ? [`${unread} unread report(s) — read_channel "reports".`] : []),
+				].join("\n"),
+				warnings,
+			};
+		},
+
 		dissolve: async (teamId?: string): Promise<TeamStatus> => {
 			const target = teamId ? runningFleets().find((f) => f.id === teamId) : attached();
 			if (target) return target.dissolve();
-			return notConvened(teamId ? `no running team ${teamId} — see team_list` : noTeam("nothing to dissolve"));
+			if (!teamId) return notConvened(noTeam("nothing to dissolve"));
+			const dead = storedTeams().find((s) => s.teamId === teamId);
+			if (!dead) return notConvened(`no team ${teamId} to dissolve: it is unknown or already dissolved`);
+			if (dead.pid !== undefined) return notConvened(`team ${teamId} runs in another pi process (pid ${dead.pid}): dissolve it there`);
+			return new Fleet(state.ctx, state.config, state.evidence, state.overrides).dissolveStored(dead.recordPath, dead.team);
 		},
 
 		// The watcher asks after every convene and dissolve; the fleet owns the
@@ -207,7 +267,7 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			// Works without a convened team: the janitor exists for what earlier
 			// sessions left. Every running team's trees are live, attached or not.
 			const live = new Set(runningFleets().flatMap((f) => [...f.liveBranches()]));
-			return worktreesReport(new WorktreeManager(state.ctx.cwd, state.config.worktrees), live, input);
+			return worktreesReport(new WorktreeManager(state.ctx.cwd, state.config.worktrees), live, input, undissolvedTeams());
 		},
 
 		addMember: async (input: AddMemberInput): Promise<Ack> => {

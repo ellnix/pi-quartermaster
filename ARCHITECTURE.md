@@ -223,7 +223,9 @@ closed (no delivery, logs kept) and its runtime session is disposed.
 Workspaces: a member that can write is placed in its own `git worktree`
 (`quartermaster/<team>/<member>`, from the configured base), and its
 session's cwd is that path, so every tool is isolated with no change to
-the tools themselves. Readers `attach` to an owner's path. Provisioning
+the tools themselves. Trees go under the agent dir
+(`team/worktrees/<team>/<member>`), which a reboot does not empty;
+`location` in `worktrees.jsonc` picks `tmp` or `repo` instead. Readers `attach` to an owner's path. Provisioning
 (`copy`, `setup`) is declared once per repository in
 `.pi/team/worktrees.jsonc` and run before the member starts; failure
 removes the tree. The mechanics shell out to `git worktree` and let git
@@ -505,7 +507,7 @@ anthropic/claude-opus-4-8:
 
 **Lifecycle:** convene → work → report → rate → dissolve. Only
 `dissolve` ends a team for good. Quitting pi stops the running sessions and
-leaves the record; nothing restores a team from it yet (#72). A second
+leaves the team dead but revivable (below). A second
 `convene` while a team is attached is refused and leaves that team as it is.
 
 **Attached and detached** — `src/fleet/registry.ts` (#72):
@@ -529,6 +531,34 @@ leaves the record; nothing restores a team from it yet (#72). A second
   wake digest lists the unread reports and pending asks, but only when an
   ask waits or some report was never announced by a wake or a digest;
   otherwise nothing is sent and `team_list` shows the unread count.
+
+**Revive after quit** — `src/fleet/owner.ts`, `src/fleet/catalog.ts` (#72):
+
+- `<record>/owner.json` names the process running a team (pid and start
+  time). While it lives the team is its alone: no other process revives or
+  dissolves it. Once it is gone, a team not dissolved is dead.
+- A dead team is offered, in `team_list` and the footer status, where its
+  session is current and the branch holds the entry it reached.
+  `revive_team` brings it back in place: same id, record and worktrees,
+  unstaged work untouched. It is never revived unasked. Other points of the
+  history and forks are told that copies are not supported yet.
+- A worktree whose directory has vanished (deleted, or a reboot emptying a
+  `tmp` location) is
+  checked out again from its branch, with copy and setup rerun under the
+  same trust rule; the member and quartermaster are told that uncommitted
+  work is gone.
+- Members return idle on their recorded model, with their tool allowlist and
+  crewman tools passed again (pi would otherwise restore its default tools),
+  their transcript opened at the journaled entry, not the file's end. A
+  missing model or directory fails that member with the reason; no redraw. A
+  member with no transcript starts from its saved task at its first message.
+  One cut off mid-run is marked interrupted. Queued input is kept; input
+  handed over but never seen in the transcript is reported, not resent.
+  Asks left waiting are recorded as denied.
+- `dissolve_team` with a `teamId` ends a dead team too: tombstone, then its
+  worktrees as usual. Pruning keeps the trees of every team not dissolved,
+  and no step runs a blanket `git worktree prune`, which would also drop the
+  registrations of missing trees that are still wanted.
 
 **Team journal and member sessions** — `src/fleet/journal.ts`,
 `src/fleet/member-session.ts`:

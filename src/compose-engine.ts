@@ -25,6 +25,7 @@ export function composeEngine(parts: Partial<QuartermasterEngine>): Quartermaste
 		pendingAsks: parts.pendingAsks ?? (() => fallback.pendingAsks()),
 		resolveAsk: parts.resolveAsk ?? ((input) => fallback.resolveAsk(input)),
 		dissolve: parts.dissolve ?? ((teamId) => fallback.dissolve(teamId)),
+		revive: parts.revive ?? ((teamId) => fallback.revive(teamId)),
 		addMember: parts.addMember ?? ((input) => fallback.addMember(input)),
 		removeMember: parts.removeMember ?? ((input) => fallback.removeMember(input)),
 		worktrees: parts.worktrees ?? ((input) => fallback.worktrees(input)),

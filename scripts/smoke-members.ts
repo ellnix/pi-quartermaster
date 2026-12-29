@@ -1121,10 +1121,10 @@ void scoutS;
 	fleet.message("reviewer", "carry on", false);
 	await new Promise((r) => setTimeout(r, 10));
 	const delivered = rev.session.prompts[before] as string;
-	ok("the notice rides on the member's next message, once", delivered.includes("CHANNEL CHANGES") && delivered.includes("ask__verifier--reviewer") && rev.notices.length === 0);
+	ok("the notice rides on the member's next message, once", delivered.includes("CHANGES since") && delivered.includes("ask__verifier--reviewer") && rev.notices.length === 0);
 	fleet.message("reviewer", "again", false);
 	await new Promise((r) => setTimeout(r, 10));
-	ok("and is not repeated", !(rev.session.prompts[before + 1] as string).includes("CHANNEL CHANGES"));
+	ok("and is not repeated", !(rev.session.prompts[before + 1] as string).includes("CHANGES since"));
 	await fleet.closeMailbox({ channel: "ask__verifier--reviewer" });
 	ok("a close notifies too", rev.notices.some((n: string) => n.includes("closed")));
 

@@ -49,6 +49,12 @@ git(repo, "config", "user.email", "t@example.com");
 git(repo, "config", "user.name", "T");
 git(repo, "commit", "-q", "--allow-empty", "-m", "init");
 
+// Context files a member in a tree under the agent dir walks past.
+fs.writeFileSync(path.join(agentDir, "AGENTS.md"), "GLOBAL-CONTEXT-MARKER\n");
+fs.writeFileSync(path.join(repo, "AGENTS.md"), "REPO-CONTEXT-MARKER\n");
+git(repo, "add", "AGENTS.md");
+git(repo, "commit", "-q", "-m", "context");
+
 const model = core.getModel();
 const agent = (name: string, tools: string[]): any => ({
 	name, definition: name, description: `${name} d`, systemPrompt: "", source: "user", filePath: "", tools, model: `${model.provider}/${model.id}`,
@@ -73,6 +79,10 @@ const files = () => (fs.existsSync(sessionsDir) ? fs.readdirSync(sessionsDir).so
 ok("both members convened", status.members.every((m: any) => m.state === "unstarted"));
 ok("an idle member has a named session and no file yet", files().length === 0 && !!member("builder").sessionFile && member("builder").entryId === null);
 const tree = member("builder").placement!.path;
+ok("a writer's tree is under the agent dir", tree.startsWith(path.join(agentDir, "team", "worktrees") + path.sep));
+const times = (name: string, marker: string) => fleet.members.get(name).session.systemPrompt.split(marker).length - 1;
+ok("it loads the global and the repository context once each", times("builder", "GLOBAL-CONTEXT-MARKER") === 1 && times("builder", "REPO-CONTEXT-MARKER") === 1);
+ok("and is trusted as a member in the shared tree is", fleet.members.get("builder").session.settingsManager.isProjectTrusted() === fleet.members.get("reader").session.settingsManager.isProjectTrusted());
 ok("a writer's HEAD is known from the start; the shared tree has none", member("builder").headSha === git(tree, "rev-parse", "HEAD") && member("reader").headSha === null);
 ok("tools are recorded as granted", member("reader").tools!.includes("read") && member("reader").tools!.includes("report") && !member("reader").tools!.includes("bash"));
 

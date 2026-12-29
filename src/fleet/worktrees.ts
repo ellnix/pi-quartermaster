@@ -25,6 +25,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import type { WorktreeConfig } from "../config/worktrees.ts";
+import { worktreesDir } from "../config/paths.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -120,7 +121,7 @@ export function branchFor(teamId: string, member: string): string {
 export class WorktreeManager {
 	constructor(
 		private cwd: string,
-		private config: WorktreeConfig,
+		readonly config: WorktreeConfig,
 	) {}
 
 	/**
@@ -143,10 +144,15 @@ export class WorktreeManager {
 		}
 		const base = (await git(info.toplevel, ["rev-parse", "--verify", `${this.config.base ?? "HEAD"}^{commit}`])).trim();
 
-		const dir =
-			this.config.location === "repo"
-				? path.join(info.toplevel, ".quartermaster", "worktrees", teamId, safeName(member))
-				: path.join(fs.realpathSync(os.tmpdir()), "quartermaster", teamId, safeName(member));
+		const parent = {
+			agent: () => {
+				fs.mkdirSync(worktreesDir(), { recursive: true });
+				return fs.realpathSync(worktreesDir());
+			},
+			tmp: () => path.join(fs.realpathSync(os.tmpdir()), "quartermaster"),
+			repo: () => path.join(info.toplevel, ".quartermaster", "worktrees"),
+		}[this.config.location]();
+		const dir = path.join(parent, teamId, safeName(member));
 		if (fs.existsSync(dir)) {
 			throw new GitError(`${dir} already exists — refusing to reuse it`);
 		}
@@ -163,11 +169,7 @@ export class WorktreeManager {
 			provisioned: { copied: [] as string[], setup: [] as string[] },
 		};
 		try {
-			placement.provisioned.copied = await this.copyDeclared(info.toplevel, dir);
-			for (const command of this.config.setup) {
-				await runSetup(command, dir, this.config.setupTimeoutMs);
-				placement.provisioned.setup.push(command);
-			}
+			await this.provision(info.toplevel, dir, placement.provisioned);
 		} catch (err) {
 			await this.discard(info.toplevel, dir, branch);
 			throw new GitError(
@@ -175,6 +177,36 @@ export class WorktreeManager {
 			);
 		}
 		return placement;
+	}
+
+	/** Copy the declared files into a new tree and run setup, noting what was done. */
+	private async provision(toplevel: string, dir: string, done: { copied: string[]; setup: string[] }): Promise<void> {
+		done.copied = await this.copyDeclared(toplevel, dir);
+		for (const command of this.config.setup) {
+			await runSetup(command, dir, this.config.setupTimeoutMs);
+			done.setup.push(command);
+		}
+	}
+
+	/**
+	 * Check a member's branch out again where its tree was, after the directory
+	 * vanished (a reboot empties the temp dir). Commits are all that survives.
+	 */
+	async restore(placement: Placement): Promise<void> {
+		const info = await repoInfo(this.cwd);
+		if (!info || !placement.branch || !(await this.branchExists(info.toplevel, placement.branch))) {
+			throw new GitError(`its worktree ${placement.path} is gone, and branch ${placement.branch} with it`);
+		}
+		fs.mkdirSync(path.dirname(placement.path), { recursive: true });
+		// --force: the vanished tree is still registered at this path.
+		await git(info.toplevel, ["worktree", "add", "--force", placement.path, placement.branch]);
+		try {
+			await this.provision(info.toplevel, placement.path, { copied: [], setup: [] });
+		} catch (err) {
+			// The tree only: the branch holds the member's work.
+			await git(info.toplevel, ["worktree", "remove", "--force", placement.path]);
+			throw err;
+		}
 	}
 
 	/**
@@ -193,13 +225,21 @@ export class WorktreeManager {
 			return [`${placement.path} kept: it has uncommitted changes (branch ${placement.branch}); commit or discard them, then remove it with git worktree remove`];
 		}
 		try {
-			if (present) await git(info.toplevel, ["worktree", "remove", "--force", placement.path]);
-			else await git(info.toplevel, ["worktree", "prune"]);
+			// `remove` drops the registration of this one missing tree. A blanket
+			// `git worktree prune` would take every other missing one with it,
+			// including those of teams that may yet be revived.
+			await git(info.toplevel, ["worktree", "remove", "--force", placement.path]);
 			notes.push(`removed worktree ${placement.path}`);
 		} catch (err) {
 			return [`${placement.path} not removed: ${err instanceof Error ? err.message : String(err)}`];
 		}
 		if (fs.existsSync(placement.path)) fs.rmSync(placement.path, { recursive: true, force: true });
+		try {
+			// The team's directory goes with its last tree; rmdir refuses otherwise.
+			fs.rmdirSync(path.dirname(placement.path));
+		} catch {
+			// other trees are still in it
+		}
 		notes.push(await this.dropBranchIfEmpty(info.toplevel, placement.branch, placement.base));
 		return notes;
 	}
@@ -263,7 +303,6 @@ export class WorktreeManager {
 			);
 			notes.push(...outcome);
 		}
-		await git(info.toplevel, ["worktree", "prune"]);
 		return notes.length > 0 ? notes : ["nothing to prune"];
 	}
 
@@ -309,9 +348,10 @@ export class WorktreeManager {
 		}
 		if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
 		try {
-			await git(repo, ["worktree", "prune"]);
+			// Should the first attempt have failed, the registration is still there.
+			await git(repo, ["worktree", "remove", "--force", dir]);
 		} catch {
-			// best effort
+			// already gone
 		}
 		if (await this.branchExists(repo, branch)) {
 			try {
@@ -431,6 +471,8 @@ export async function worktreesReport(
 	manager: WorktreeManager,
 	live: Set<string>,
 	input: { prune?: boolean; team?: string; all?: boolean; discardDirty?: boolean },
+	/** Teams not yet dissolved: all their trees stay, running or revivable. */
+	undissolved: Set<string> = new Set(),
 ): Promise<{ ok: boolean; message: string }> {
 	if (input.prune) {
 		if (!input.team && !input.all) {
@@ -441,16 +483,19 @@ export async function worktreesReport(
 			};
 		}
 		const notes = await manager.prune(
-			(wt) => live.has(wt.branch) || (input.team !== undefined && !input.all && wt.team !== input.team),
+			(wt) => live.has(wt.branch) || undissolved.has(wt.team) || (input.team !== undefined && !input.all && wt.team !== input.team),
 			{ discardDirty: input.discardDirty },
 		);
+		if (input.team !== undefined && undissolved.has(input.team)) {
+			notes.push(`team ${input.team} is not dissolved, so its trees are kept: dissolve_team { teamId: "${input.team}" } first`);
+		}
 		return { ok: true, message: notes.join("\n") };
 	}
 	const trees = await manager.list();
 	if (trees.length === 0) return { ok: true, message: "No quartermaster worktrees for this repository." };
 	const lines = trees.map((t) => {
 		const flags = [
-			live.has(t.branch) ? "live" : "unclaimed",
+			live.has(t.branch) ? "live" : undissolved.has(t.team) ? "kept: team not dissolved" : "unclaimed",
 			t.missing ? "directory missing (prunable)" : t.dirty ? "dirty" : "clean",
 			t.unmergedCommits > 0 ? `${t.unmergedCommits} commit(s) ahead` : "no commits",
 		];

@@ -127,7 +127,11 @@ const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, sessionMan
 };
 const runtime = await createAgentSessionRuntime(createRuntime, { cwd, agentDir, sessionManager: SessionManager.create(cwd) });
 const errors: string[] = [];
-const bind = () => runtime.session.bindExtensions({ onError: (e: any) => errors.push(`${e.event}: ${e.error}`) });
+const bind = async () => {
+	await runtime.session.bindExtensions({ onError: (e: any) => errors.push(`${e.event}: ${e.error}`) });
+	// pi learns of an extension provider's auth asynchronously, in every new runtime.
+	await runtime.services.modelRuntime.getAvailable();
+};
 runtime.setRebindSession(bind);
 await bind();
 

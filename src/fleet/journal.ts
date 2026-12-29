@@ -142,8 +142,27 @@ export function createJournal(info: Omit<CreatedInfo, "teamId">, now: () => numb
 			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
 		}
 	}
+	const journal = writer(teamId, recordPath, 0, now);
+	journal.append({ type: "created", teamId, ...info });
+	return journal;
+}
+
+/** Reopen a team's journal to go on appending; a torn last line is cut off first. */
+export function reopenJournal(recordPath: string, now: () => number = Date.now): TeamJournal {
 	const file = journalFile(recordPath);
-	let seq = 0;
+	const bytes = fs.readFileSync(file);
+	fs.truncateSync(file, bytes.lastIndexOf(0x0a) + 1);
+	const events = readJournal(recordPath);
+	const created = events[0];
+	if (created?.type !== "created") throw new Error(`${file}: no \`created\` event`);
+	if (events.at(-1)!.type === "dissolved") throw new Error(`team ${created.teamId} is dissolved`);
+	return writer(created.teamId, recordPath, events.length, now);
+}
+
+/** Appends after `last`, the seq of the journal's final event. */
+function writer(teamId: string, recordPath: string, last: number, now: () => number): TeamJournal {
+	const file = journalFile(recordPath);
+	let seq = last;
 	let failure: unknown;
 	let dissolved = false;
 	const journal: TeamJournal = {
@@ -166,7 +185,6 @@ export function createJournal(info: Omit<CreatedInfo, "teamId">, now: () => numb
 			return event;
 		},
 	};
-	journal.append({ type: "created", teamId, ...info });
 	return journal;
 }
 

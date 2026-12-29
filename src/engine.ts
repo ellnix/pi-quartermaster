@@ -227,6 +227,16 @@ export interface TeamStatus {
 		/** The session it belongs to, file or else id. */
 		session?: string;
 	}>;
+	/** Teams on disk, neither dissolved nor running here, that belong to this history. */
+	stored?: Array<{
+		teamId: string;
+		members: Array<{ name: string; state: MemberStatus["state"] }>;
+		/** `here` can be revived where the session stands; `related` cannot yet. */
+		standing: "here" | "related";
+		/** Set when another live pi process runs it. */
+		pid?: number;
+		session?: string;
+	}>;
 	/** Configured agents and mailboxes; present when no team is convened. */
 	available?: AvailableConfig;
 	convened: boolean;
@@ -401,6 +411,8 @@ export interface QuartermasterEngine {
 	resolveAsk(input: ResolveAskInput): Promise<Ack>;
 	/** The attached team, or the running team named. */
 	dissolve(teamId?: string): Promise<TeamStatus>;
+	/** Bring back a team whose process ended, where it can be revived in place. */
+	revive(teamId?: string): Promise<Ack>;
 	addMember(input: AddMemberInput): Promise<Ack>;
 	removeMember(input: RemoveMemberInput): Promise<Ack>;
 	/** List quartermaster worktrees of this repository, or prune the unclaimed ones. */
@@ -475,6 +487,10 @@ export class NotConfiguredEngine implements QuartermasterEngine {
 
 	async resolveAsk(_input: ResolveAskInput): Promise<Ack> {
 		return this.ack("permission resolution arrives with the permissions module");
+	}
+
+	async revive(_teamId?: string): Promise<Ack> {
+		return { ok: false, message: "quartermaster is not configured: there is no team to revive" };
 	}
 
 	async dissolve(_teamId?: string): Promise<TeamStatus> {

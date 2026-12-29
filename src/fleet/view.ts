@@ -21,7 +21,7 @@ import * as path from "node:path";
 import { memberSessionsDir } from "../config/paths.ts";
 import type { MemberStatus } from "../engine.ts";
 import type { ReportEntry } from "./crewman.ts";
-import type { Fleet } from "./fleet.ts";
+import { Fleet } from "./fleet.ts";
 import { readJournal, replay } from "./journal.ts";
 import { otherOwner } from "./owner.ts";
 import { readAskLog, readChannelLog, readReports, type AskEntry, type ChannelEntry, type ResolutionEntry } from "./record.ts";
@@ -61,7 +61,7 @@ const fleetOf = (recordPath: string): Fleet | undefined => runningFleets().find(
  */
 export function viewTeam(recordPath: string): TeamView {
 	const fleet = fleetOf(recordPath);
-	const team = fleet ? fleet.inspect() : replay(readJournal(recordPath));
+	const team = fleet ? Fleet.inspect(fleet) : replay(readJournal(recordPath));
 	const life = team.dissolved ? "dissolved" : fleet ? "running" : otherOwner(recordPath) ? "elsewhere" : "dead";
 	return {
 		recordPath,
@@ -148,8 +148,10 @@ export interface Conversation {
 	live: boolean;
 }
 
-const sessionOf = (team: TeamView, member: string) =>
-	fleetOf(team.recordPath)?.inspect().members.find((m) => m.name === member)?.session;
+const sessionOf = (team: TeamView, member: string) => {
+	const fleet = fleetOf(team.recordPath);
+	return fleet && Fleet.inspect(fleet).members.find((m) => m.name === member)?.session;
+};
 
 /**
  * A member's conversation as its model has it: what was compacted away shows

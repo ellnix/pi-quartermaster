@@ -609,7 +609,17 @@ is the conversation (the open session, which can be watched, or the session
 file), the correspondence with the quartermaster (its messages, reports and
 asks by time), and the mailboxes, the latest to get a message first. The
 session object is never handed out, and files are parsed rather than opened
-through pi, which may rewrite them.
+through pi, which may rewrite them. A fleet is read through the static
+`Fleet.inspect`, from its fields alone: after `/reload` it may be an instance
+of older code.
+
+On top of it, `src/ui/`: `strip.ts` is the line under the editor (a widget),
+which takes keys only while the main editor has the focus and is empty;
+`member-view.ts` is the full view, and `transcript.ts` draws a conversation
+with pi's own components. The view is an overlay, not an inline component: in
+regular mode pi redraws everything, scrollback included, when a line above
+the screen changes, and a view as tall as the screen would push the live
+transcript there. It gives way to any dialog that takes the focus.
 
 ---
 

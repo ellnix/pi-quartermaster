@@ -1,0 +1,282 @@
+/**
+ * Smoke check for the member strip and the member view: pi's own interactive
+ * mode on a terminal that is not there, in both TUI modes, with real child
+ * sessions on the faux provider (no model spend).
+ *
+ *   npx tsx scripts/smoke-strip.ts
+ */
+
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Interactive mode is one per process.
+const mode = process.argv[2] as "regular" | "fullscreen" | undefined;
+if (!mode) {
+	const failed = ["regular", "fullscreen"].filter((m) => {
+		console.log(`${m}:`);
+		return spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), m], { stdio: "inherit", timeout: 120_000 }).status !== 0;
+	});
+	process.exit(failed.length > 0 ? 1 : 0);
+}
+
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "qm-strip-")));
+const agentDir = path.join(root, "agent");
+const repo = path.join(root, "repo");
+Object.assign(process.env, { PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1" });
+
+import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+	createAgentSessionFromServices,
+	createAgentSessionRuntime,
+	createAgentSessionServices,
+	InteractiveMode,
+	SessionManager,
+	type CreateAgentSessionRuntimeFactory,
+} from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences, visibleWidth, type TUI } from "@earendil-works/pi-tui";
+import { loadAuthority } from "../src/config/authority.ts";
+
+const checks: Array<[string, boolean]> = [];
+const ok = (label: string, cond: boolean) => checks.push([label, cond]);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+class FakeTerminal {
+	columns = 100;
+	rows = 24;
+	kittyProtocolActive = false;
+	out = "";
+	input: (data: string) => void = () => {};
+	resized: () => void = () => {};
+	start(input: (data: string) => void, resized: () => void) {
+		this.input = input;
+		this.resized = resized;
+	}
+	write(data: string) {
+		this.out += data;
+	}
+	async drainInput() {}
+	stop() {}
+	moveBy() {}
+	hideCursor() {}
+	showCursor() {}
+	clearLine() {}
+	clearFromCursor() {}
+	clearScreen() {}
+	setTitle() {}
+	setProgress() {}
+	setProgramStatus() {}
+}
+const terminal = new FakeTerminal();
+const DOWN = "\x1b[B", UP = "\x1b[A", RIGHT = "\x1b[C", ENTER = "\r", ESC = "\x1b", TAB = "\t", PAGE_UP = "\x1b[5~";
+
+const write = (file: string, content: string) => {
+	fs.mkdirSync(path.dirname(path.join(agentDir, file)), { recursive: true });
+	fs.writeFileSync(path.join(agentDir, file), content);
+};
+const parent = createFauxCore({ provider: "faux-parent" });
+const kids = createFauxCore({ provider: "faux-kids" });
+(globalThis as any).qmFauxProviders = [parent, kids].map((core) =>
+	createProvider({
+		id: core.provider,
+		auth: { apiKey: { name: "Faux", resolve: async () => ({ auth: {} }) } },
+		models: core.models,
+		api: { stream: core.stream, streamSimple: core.streamSimple },
+	} as never),
+);
+write("extensions/faux.ts", "export default (pi: any) => (globalThis as any).qmFauxProviders.forEach((p: any) => pi.registerProvider(p));\n");
+// Hands this script the UI an extension gets.
+write("extensions/peek.ts", `export default (pi: any) => pi.on("session_start", (_e: any, ctx: any) => {
+	(globalThis as any).qmUi = ctx.ui;
+	ctx.ui.setWidget("peek", (tui: any) => ((globalThis as any).qmTui = tui, { render: () => [], invalidate() {} }));
+});\n`);
+const kid = `${kids.getModel().provider}/${kids.getModel().id}`;
+for (const name of ["alice", "bob", "carol-with-a-long-name"]) write(`team/agents/${name}.md`, `---\nname: ${name}\ndescription: ${name}\ntools: read\nmodel: ${kid}\n---\nYou are ${name}.\n`);
+write("team/mailboxes/ask.md", "---\nname: ask\ndescription: questions\n---\nA question.\n");
+fs.mkdirSync(repo);
+// A wake would add to the context this script compares.
+write("team/authority.jsonc", JSON.stringify({ autoApprove: ["read"], escalate: ["write"], wake: { reports: "off" } }));
+
+const script: ReturnType<typeof fauxAssistantMessage>[] = [];
+parent.setResponses(Array.from({ length: 50 }, () => () => script.shift() ?? fauxAssistantMessage("ok")));
+let release = () => {};
+const held = new Promise<void>((resolve) => (release = resolve));
+const answers = [
+	() => fauxAssistantMessage([fauxToolCall("read", { path: "nowhere.txt" })]),
+	() => fauxAssistantMessage([fauxToolCall("send", { mailbox: "ask", body: "MAIL-TO-BOB", wait: true }), fauxToolCall("report", { status: "partial", summary: "REPORT-TEXT \x1b[31mred" })]),
+	async () => {
+		await held;
+		return fauxAssistantMessage(`${Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n\n")}\n\nTHE-END`);
+	},
+];
+// Alice follows the script; the mail starts bob, who only answers.
+kids.setResponses(
+	Array.from({ length: 20 }, () => (context: { messages: unknown[] }) =>
+		JSON.stringify(context.messages).includes("PLEASE-LOOK") && answers.length > 0 ? answers.shift()!() : fauxAssistantMessage("fine"),
+	),
+);
+
+const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, sessionManager, sessionStartEvent }) => {
+	const services = await createAgentSessionServices({
+		cwd,
+		agentDir,
+		resourceLoaderOptions: { additionalExtensionPaths: [process.env.QM_EXTENSION ?? fileURLToPath(new URL("../src/quartermaster.ts", import.meta.url))] },
+	});
+	const model = services.modelRuntime.getModel(parent.getModel().provider, parent.getModel().id) ?? parent.getModel();
+	return { ...(await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model })), services, diagnostics: services.diagnostics };
+};
+const runtime = await createAgentSessionRuntime(createRuntime, { cwd: repo, agentDir, sessionManager: SessionManager.create(repo) });
+const interactive = new InteractiveMode(runtime, { tuiMode: mode, terminal: terminal as never });
+void interactive.run();
+
+/** The lines on screen now. */
+function screen(): string[] {
+	const tui = (globalThis as any).qmTui as TUI & { getScreenLines?: () => string[] };
+	terminal.out = "";
+	tui.renderNow(true);
+	const lines = mode === "fullscreen" ? tui.getScreenLines!() : terminal.out.split("\x1b[2J").pop()!.split("\r\n");
+	return lines.slice(-terminal.rows).map((line) => stripTerminalSequences(line).replace(/\x1b\[\?2026[hl]|[\r\n]/g, ""));
+}
+const shows = (text: string) => screen().some((line) => line.includes(text));
+const strip = () => screen().find((line) => /^ team( \(\w+\))?  /.test(line));
+const inView = () => shows("esc close · tab next");
+async function until(what: string, cond: () => boolean): Promise<void> {
+	for (let i = 0; i < 1000; i++) {
+		if (cond()) return;
+		await sleep(10);
+	}
+	throw new Error(`timed out waiting for ${what}; the screen:\n${screen().join("\n")}`);
+}
+const press = async (...keys: string[]) => {
+	for (const key of keys) {
+		terminal.input(key);
+		await sleep(5);
+	}
+};
+const resize = (columns: number, rows: number) => {
+	Object.assign(terminal, { columns, rows });
+	terminal.resized();
+};
+const selected = () => /open · esc back/.test(strip() ?? "");
+const fits = () => screen().every((line) => visibleWidth(line) <= terminal.columns);
+const fleets = (): Set<any> => (globalThis as any)[Symbol.for("pi-quartermaster.fleets")];
+const ui = () => (globalThis as any).qmUi;
+
+try {
+	await until("the editor", () => (globalThis as any).qmTui !== undefined && runtime.session !== undefined);
+	await runtime.services.modelRuntime.getAvailable();
+	await sleep(300);
+	ok("no team, no strip", strip() === undefined);
+	await press(DOWN);
+	ok("and the entry key does nothing", !shows("esc back"));
+
+	const agents = ["alice", "bob", "carol-with-a-long-name"];
+	script.push(fauxAssistantMessage([fauxToolCall("convene_team", { members: agents.map((agent) => ({ agent })), mailboxes: [{ name: "ask", from: "alice", to: "bob" }] })]));
+	await press(..."go", ENTER);
+	await until("the strip", () => strip()?.includes("…") === false && !runtime.session.isStreaming);
+	const context = JSON.stringify(runtime.session.messages);
+	ok("the strip has every member on one line", strip()!.includes("○ alice  ○ bob  ○ carol-with-a-long-name"));
+
+	await press("x", DOWN);
+	ok("a prompt with text keeps its keys", !selected() && ui().getEditorText() === "x");
+	await press("\x7f", "\x1b[1;1:3B");
+	ok("a key release does nothing", !selected());
+	const choice = ui().select("PICK", ["one", "two"]);
+	await until("the dialog", () => shows("PICK"));
+	await press(DOWN);
+	ok("nor does a key meant for a dialog", !selected());
+	await press(ENTER);
+	ok("which gets it", (await choice) === "two");
+
+	await press(DOWN);
+	ok("the entry key selects in the strip", selected());
+	await press("h");
+	ok("typing goes to the prompt and leaves the strip", !selected() && ui().getEditorText() === "h");
+	await press("\x7f", DOWN, ESC);
+	ok("so does Esc", !selected());
+
+	const [fleet] = fleets();
+	fleet.message("alice", "PLEASE-LOOK", false);
+	await until("the working mark", () => strip()!.includes("● alice"));
+	await press(DOWN, RIGHT, UP, ENTER);
+	await until("the view", inView);
+	ok("Enter opens the selected member, full screen", /alice/.test(screen()[0]) && screen().length === terminal.rows && strip() === undefined);
+	await until("the calls", () => shows("REPORT-TEXT"));
+	ok("the conversation has the message and pi's tool rows", shows("PLEASE-LOOK") || (await press(PAGE_UP), shows("PLEASE-LOOK")));
+	await press("\x1b[F");
+	release();
+	await until("the end of the answer", () => shows("THE-END"));
+	ok("it follows the end, live", !shows("more below"));
+	await press(PAGE_UP);
+	ok("and scrolls back", !shows("THE-END") && shows("more below"));
+	const above = screen().slice(3, -1).join();
+	fleet.message("alice", "AGAIN", false);
+	await until("the second run", () => fleet.members.get("alice").runs === 2 && fleet.members.get("alice").state === "idle");
+	ok("where it stays while more is written", screen().slice(3, -1).join() === above && above.includes("line 4"));
+
+	await press(TAB);
+	ok("the correspondence", shows("quartermaster → alice · m1") && shows("PLEASE-LOOK") && shows("report r1 (partial)") && shows("REPORT-TEXT red"));
+	await press(TAB);
+	ok("the mailboxes", shows("ask  alice → bob") && shows("MAIL-TO-BOB"));
+	for (const [columns, rows] of [[30, 10], [12, 6], [200, 50]]) {
+		resize(columns, rows);
+		for (let i = 0; i < 3; i++) {
+			await press(TAB);
+			if (!fits() || screen().length !== rows) ok(`the view fits ${columns}x${rows}: ${JSON.stringify(screen())}`, false);
+		}
+	}
+	ok("the view fits narrow and wide terminals", fits() && inView());
+	resize(100, 24);
+	const asked = ui().confirm("SURE", "really?");
+	await until("the dialog in place of the view", () => shows("SURE") && !inView());
+	await press(ENTER);
+	ok("a dialog takes the view's place and gets its keys", (await asked) === true);
+	await press(ESC, DOWN, ENTER);
+	await until("the view again", inView);
+	await press(ESC);
+	ok("Esc closes the view, back to the strip", !inView() && selected());
+	await press(ESC);
+
+	resize(30, 24);
+	await press(DOWN, UP);
+	ok("a narrow strip moves to the selected member", fits() && strip()!.includes("‹") && strip()!.includes("carol"));
+	await press(ESC);
+	resize(100, 24);
+	ok("none of it reached the quartermaster's context", JSON.stringify(runtime.session.messages) === context);
+
+	await press(..."/reload", ENTER);
+	await until("the strip after a reload", () => strip()?.includes("alice") === true);
+	await press(DOWN, ENTER);
+	await until("the view after a reload", inView);
+	ok("a reload keeps the strip and the view", shows("fine"));
+
+	// The process dies and another one resumes the session.
+	const record = fleet.record;
+	fleets().clear();
+	fs.writeFileSync(path.join(record, "owner.json"), JSON.stringify({ pid: spawnSync(process.execPath, ["-e", ""]).pid }));
+	await press(ESC, ESC, ..."/reload", ENTER);
+	await until("the dead team", () => strip()?.startsWith(" team (dead)") === true);
+	ok("a dead team shows as dead", strip()!.includes("† alice  † bob"));
+	await press(DOWN, ENTER);
+	await until("a dead member", inView);
+	ok("and its members can still be read", shows("dead (was idle)") && shows("fine"));
+	await press(ESC, ESC);
+	script.push(fauxAssistantMessage([fauxToolCall("dissolve_team", { teamId: path.basename(record) })]));
+	await press(..."end", ENTER);
+	await until("the strip to go", () => strip() === undefined);
+	ok("a dissolved team has no strip", true);
+
+	const keyOf = (view: unknown) => {
+		write("team/authority.jsonc", JSON.stringify({ autoApprove: ["read"], escalate: ["write"], view }));
+		const warnings: any[] = [];
+		return `${loadAuthority(warnings).view.key} ${warnings.length}`;
+	};
+	ok("the entry key is configurable", keyOf({ key: "alt+t" }) === "alt+t 0" && keyOf(undefined) === "down 0" && keyOf({ key: "dwon" }) === "down 1" && keyOf(3) === "down 1");
+} catch (err) {
+	ok(String(err), false);
+}
+for (const [label, passed] of checks) console.log(`  ${label}: ${passed ? "ok" : "WRONG"}`);
+fs.rmSync(root, { recursive: true, force: true });
+process.exit(checks.some(([, passed]) => !passed) ? 1 : 0);

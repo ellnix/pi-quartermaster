@@ -388,12 +388,16 @@ export class Fleet {
 		return [...this.members.values()].filter((m) => m.state !== "removed").map((m) => ({ name: m.name, state: m.state }));
 	}
 
-	/** The roster, wiring and open sessions as they stand, for fleet/view.ts to read. */
-	inspect() {
+	/**
+	 * The roster, wiring and open sessions as they stand, for fleet/view.ts to
+	 * read. Static, and from fields alone: after /reload the fleet may be an
+	 * instance of older code, without any method added since.
+	 */
+	static inspect(fleet: Fleet) {
 		return {
 			// Only the cleanup of a dissolved team runs without a journal.
-			dissolved: this.journal === undefined,
-			members: [...this.members.values()].map((m) => ({
+			dissolved: fleet.journal === undefined,
+			members: [...fleet.members.values()].map((m) => ({
 				name: m.name,
 				state: m.state,
 				note: m.note,
@@ -403,7 +407,7 @@ export class Fleet {
 				placement: m.placement,
 				session: m.session,
 			})),
-			channels: [...this.channels.values()].map((c) => ({ id: c.id, name: c.name, from: c.from, to: c.to, closed: c.closed === true })),
+			channels: [...fleet.channels.values()].map((c) => ({ id: c.id, name: c.name, from: c.from, to: c.to, closed: c.closed === true })),
 		};
 	}
 

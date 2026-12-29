@@ -201,6 +201,21 @@ ok("nor to the quartermaster's session", parent.getEntries().length === 0);
 	ok("a team another process runs is not dead", other.life === "elsewhere" && seen(other, "alice").state === "working");
 }
 
+// A fleet convened by older code, met after /reload: its fields, and of its methods only what view.ts may count on.
+{
+	const all: Set<unknown> = (globalThis as any)[Symbol.for("pi-quartermaster.fleets")];
+	const now = JSON.stringify([viewTeam(record), conversation(team, "alice")]);
+	const old = Object.assign(Object.create({ get convened() { return true; }, get record() { return record; } }), fleet);
+	all.delete(fleet);
+	all.add(old);
+	ok("a fleet of older code reads the same", old.status === undefined && JSON.stringify([viewTeam(record), conversation(team, "alice")]) === now);
+	const unwatch = watchConversation(team, "alice", () => {});
+	ok("and can be watched", unwatch !== undefined);
+	unwatch!();
+	all.delete(old);
+	all.add(fleet);
+}
+
 const live = conversation(team, "alice").messages;
 await fleet.removeMember({ member: "alice", reason: "done", force: true });
 {

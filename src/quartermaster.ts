@@ -17,7 +17,7 @@ import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@eare
 import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { createEngine } from "./create-engine.ts";
-import { DEFAULT_WAKE, type WakePolicy } from "./config/authority.ts";
+import { DEFAULT_WAKE, loadAuthority, type WakePolicy } from "./config/authority.ts";
 import { RATING_BANDS, bandRange } from "./matching/rating.ts";
 import {
 	WAKE_CUSTOM_TYPE,
@@ -32,6 +32,7 @@ import { attachedFleet, reachedEntry, runningFleets } from "./fleet/registry.ts"
 import { offers } from "./fleet/catalog.ts";
 import { pendingAsks } from "./fleet/record.ts";
 import { drawTasksText } from "./draw-tasks.ts";
+import { mountStrip } from "./ui/strip.ts";
 import {
 	type Ack,
 	type ConveneInput,
@@ -333,11 +334,22 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		attachedFleet(ctx.sessionManager)?.reach(reachedEntry(ctx.sessionManager.getBranch()));
 	};
 
+	// The strip shows the attached team, or else the dead one that can be revived here.
+	let dead: string | undefined;
+	let unmount: (() => void) | undefined;
+	const showStrip = (ctx: ExtensionContext): void => {
+		unmount?.();
+		unmount = undefined;
+		if (ctx.mode !== "tui") return;
+		unmount = mountStrip(ctx, loadAuthority([]).view.key, () => runningFleets().find((fleet) => fleet.attached)?.record ?? dead);
+	};
+
 	// Revival is offered, never done unasked. In the footer: a notice line is
 	// lost when pi redraws the transcript.
 	const offer = (ctx: ExtensionContext, attached: boolean): void => {
 		if (!ctx.hasUI) return;
 		const found = attached ? undefined : offers(ctx.sessionManager).find((o) => o.pid === undefined);
+		dead = found?.kind === "revive" ? found.recordPath : undefined;
 		ctx.ui.setStatus(
 			"quartermaster-revive",
 			found && `team ${found.teamId} can be ${found.kind === "revive" ? "revived" : "copied from here"} (revive_team)`,
@@ -360,12 +372,17 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		wake.catchUp(mine.unreadReports(), pendingAsks(mine.record!), mine.announced);
 	};
 
-	pi.on("session_start", (_event, ctx) => reconcile(ctx));
+	pi.on("session_start", (_event, ctx) => {
+		reconcile(ctx);
+		showStrip(ctx);
+	});
 	pi.on("session_tree", (_event, ctx) => reconcile(ctx));
 	pi.on("session_before_tree", (_event, ctx) => follow(ctx));
 	pi.on("turn_end", (_event, ctx) => follow(ctx));
 
 	pi.on("session_shutdown", (event, ctx) => {
+		unmount?.();
+		unmount = undefined;
 		follow(ctx);
 		// Quitting ends the process and the teams with it; anything else leaves
 		// them running for the next instance to attach.

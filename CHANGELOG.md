@@ -1,6 +1,12 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+- A member refused at pi's login check no longer loses its task or a message
+  (#83): what never reached its session stays queued and goes out first. A
+  member's first run is retried once before the error is reported, the report
+  says whether it has its task, and a "run failed" note clears when it runs
+  again.
 
 ## [0.8.0]
 ### Changed

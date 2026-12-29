@@ -29,7 +29,7 @@ import {
 } from "./fleet/wake.ts";
 import { formatTaskAge, type TaskStatus } from "./fleet/record.ts";
 import { attachedFleet, reachedEntry, runningFleets } from "./fleet/registry.ts";
-import { revivable } from "./fleet/catalog.ts";
+import { offers } from "./fleet/catalog.ts";
 import { pendingAsks } from "./fleet/record.ts";
 import { drawTasksText } from "./draw-tasks.ts";
 import {
@@ -132,14 +132,15 @@ export function teamText(status: TeamStatus): { content: { type: "text"; text: s
 		}
 	}
 	if (status.stored?.length) {
-		lines.push("", "Teams from before pi quit:");
+		lines.push("", "Teams revive_team can bring back here (the first by default):");
 		for (const team of status.stored) {
 			lines.push(`- ${team.teamId}: ${team.members.map((m) => m.name).join(", ") || "no members"}`);
 			if (team.pid !== undefined) lines.push(`    runs in another pi process (pid ${team.pid})`);
-			else if (team.standing === "here") lines.push("    revive_team brings it back here, worktrees as they were; dissolve_team with its teamId ends it");
+			else if (team.kind === "revive") lines.push("    revive_team brings it back, worktrees as they were; dissolve_team with its teamId ends it");
 			else {
 				lines.push(
-					`    reached another point of this history: copies for earlier nodes and forks are not supported yet (step 4). Revive it in ${team.session ?? "its session"}`,
+					"    revive_team makes a copy of it as it was at this point: a new team, new branches from the recorded commits, " +
+						"no uncommitted changes. The original is left alone",
 				);
 			}
 		}
@@ -336,8 +337,11 @@ export default function quartermaster(pi: ExtensionAPI): void {
 	// lost when pi redraws the transcript.
 	const offer = (ctx: ExtensionContext, attached: boolean): void => {
 		if (!ctx.hasUI) return;
-		const dead = attached ? undefined : revivable(ctx.sessionManager)[0];
-		ctx.ui.setStatus("quartermaster-revive", dead && `team ${dead.teamId} can be revived (revive_team)`);
+		const found = attached ? undefined : offers(ctx.sessionManager).find((o) => o.pid === undefined);
+		ctx.ui.setStatus(
+			"quartermaster-revive",
+			found && `team ${found.teamId} can be ${found.kind === "revive" ? "revived" : "copied from here"} (revive_team)`,
+		);
 	};
 
 	// Attach whichever running team belongs where the session now stands, and
@@ -737,9 +741,11 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		name: "revive_team",
 		label: "Revive team",
 		description:
-			"Bring back a team that was running when pi quit, where team_list offers it: same team id, record and " +
-			"worktrees, members idle on the models they had. Nothing runs and nothing is resent until you message a " +
-			"member. Only offer or call it for the user's benefit when the work is still wanted.",
+			"Bring back a team where team_list offers it. At the point a team reached before pi quit, the team itself " +
+			"returns: same id, record and worktrees. At an earlier point or in a fork, a copy of the team as it was then " +
+			"is made under a new id, with new branches from the recorded commits and no uncommitted changes; the original " +
+			"is not touched. Members come back idle on their models; nothing runs until you message one. Call it only " +
+			"when the user wants that work back.",
 		parameters: Type.Object({
 			teamId: Type.Optional(Type.String({ description: "The team to revive, from team_list. Omit when only one is offered." })),
 		}),
@@ -763,6 +769,8 @@ export default function quartermaster(pi: ExtensionAPI): void {
 			teamId: Type.Optional(Type.String({ description: "A team to dissolve, from team_list, running or not. Omit for the attached one." })),
 		}),
 		execute: async (_id, params: { teamId?: string }, _sig, _up, ctx) => {
+			// Recorded first: the entries before this call must hold the team as it was.
+			follow(ctx);
 			const status = await getEngine(ctx).dissolve(params.teamId);
 			reconcile(ctx);
 			return teamText(status);

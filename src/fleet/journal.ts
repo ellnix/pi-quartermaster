@@ -40,6 +40,8 @@ export interface CreatedInfo {
 	cwd: string;
 	repoRoot?: string;
 	origin: Origin;
+	/** Set on a copy: the team and revision it was made from. */
+	source?: { teamId: string; seq: number };
 }
 
 /** What a member is: changes rarely. */

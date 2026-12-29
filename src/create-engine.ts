@@ -48,7 +48,7 @@ import { loadOverrides, setCostOverride, setScoreOverride, type Overrides } from
 import { outcomeBand, ratingProblem } from "./matching/rating.ts";
 import { Fleet } from "./fleet/fleet.ts";
 import { attachedFleet, reachedEntry, registerFleet, runningFleets } from "./fleet/registry.ts";
-import { revivable, standing, storedTeams, undissolvedTeams } from "./fleet/catalog.ts";
+import { offers, storedTeams, undissolvedTeams } from "./fleet/catalog.ts";
 import { appendResolution, classifyForDisplay, pendingAsks, readChannelLog, readReports } from "./fleet/record.ts";
 import { classifyAsk } from "./config/authority.ts";
 
@@ -82,45 +82,34 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 				session: f.owner.sessionFile ?? f.owner.sessionId,
 			}));
 	const stored = () =>
-		storedTeams().flatMap((s) => {
-			const where = standing(s, state.ctx.sessionManager);
-			if (where === "unrelated") return [];
-			return [
-				{
-					teamId: s.teamId,
-					members: s.team.members.filter((m) => m.state !== "removed").map((m) => ({ name: m.name, state: m.state ?? "error" })),
-					standing: where,
-					pid: s.pid,
-					session: s.team.created.origin.sessionFile ?? s.team.reached.sessionId,
-				},
-			];
-		});
+		offers(state.ctx.sessionManager).map((o) => ({
+			teamId: o.teamId,
+			members: o.team.members.filter((m) => m.state !== "removed").map((m) => ({ name: m.name, state: m.state ?? "error" })),
+			kind: o.kind,
+			pid: o.pid,
+		}));
 	// "No team" would invite a duplicate when one is merely detached or dead.
 	const noTeam = (otherwise: string): string => {
 		if (runningFleets().length > 0) {
 			return "no team is attached here, but one is still running detached — see team_list for how to return to it; do not convene a duplicate";
 		}
-		if (revivable(state.ctx.sessionManager).length > 0) {
-			return "no team is attached here, but one from before pi quit can be revived — revive_team brings it back; do not convene a duplicate";
+		if (offers(state.ctx.sessionManager).some((o) => o.pid === undefined)) {
+			return "no team is attached here, but revive_team can bring one back (see team_list); do not convene a duplicate";
 		}
 		return otherwise;
 	};
 	// Why there is nothing for revive_team to do.
 	const unrevivable = (teamId?: string): string => {
-		if (teamId && runningFleets().some((f) => f.id === teamId)) return `team ${teamId} is still running: there is nothing to revive`;
-		const found = storedTeams().find((s) =>
-			teamId ? s.teamId === teamId : standing(s, state.ctx.sessionManager) !== "unrelated",
-		);
-		if (!found) return teamId ? `no team ${teamId} to revive: it is unknown or dissolved` : "no team to revive here";
-		if (found.pid !== undefined) return `team ${found.teamId} runs in another pi process (pid ${found.pid}): it can only be handled there`;
-		return `team ${found.teamId} cannot be revived from here: it belongs to another point. Copies for earlier nodes and forks are not supported yet (step 4 of #72); revive it in its own session (${found.team.created.origin.sessionFile ?? found.team.reached.sessionId}), at or after the point it reached.`;
+		if (!teamId) return "no team to revive here: none was convened on this branch, or it was dissolved by this point";
+		if (runningFleets().some((f) => f.id === teamId)) return `team ${teamId} is still running: there is nothing to revive here`;
+		return `no team ${teamId} to revive here: it is unknown, convened elsewhere, or dissolved by this point`;
 	};
 
 	return composeEngine({
 		status: async (): Promise<TeamStatus> => {
 			const fleet = attached();
 			if (fleet) {
-				return { ...fleet.status(configWarnings(state)), others: others(fleet), stored: stored() };
+				return { ...fleet.status(configWarnings(state)), others: others(fleet), stored: stored().filter((s) => s.kind === "revive") };
 			}
 			const { config } = state;
 			return {
@@ -186,11 +175,14 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			const current = attached();
 			if (current) return { ok: false, message: `team ${current.id} is attached here: dissolve it before reviving another` };
 			const session = state.ctx.sessionManager;
-			const target = revivable(session).find((s) => !teamId || s.teamId === teamId);
+			const target = offers(session).find((o) => !teamId || o.teamId === teamId);
 			if (!target) return { ok: false, message: unrevivable(teamId) };
+			if (target.pid !== undefined) {
+				return { ok: false, message: `team ${target.teamId} runs in another pi process (pid ${target.pid}): it can only be handled there` };
+			}
 			const fleet = new Fleet(state.ctx, state.config, state.evidence, state.overrides);
 			// Convened as soon as the call starts, like convene: register it then.
-			const result = fleet.revive(target.recordPath, target.team);
+			const result = target.kind === "revive" ? fleet.revive(target.recordPath, target.team) : fleet.copy(target.recordPath, target.team);
 			if (fleet.convened) registerFleet(fleet);
 			const warnings = await result;
 			fleet.reach(reachedEntry(session.getBranch()));
@@ -199,8 +191,10 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			return {
 				ok: true,
 				message: [
-					`revived team ${fleet.id}. Nothing runs until you message a member.`,
-					...members.map((m) => `- ${m.name} [${m.state === "unstarted" ? "idle (not started)" : m.state}]${m.note ? ` ${m.note}` : ""}`),
+					target.kind === "revive"
+						? `revived team ${fleet.id}. Nothing runs until you message a member.`
+						: `made team ${fleet.id}, a copy of ${target.teamId} as it was at this point; the original is untouched. Uncommitted changes were not carried over. Nothing runs until you message a member.`,
+					...members.map((m) => `- ${m.name} [${m.state === "unstarted" ? "idle (not started)" : m.state}]${m.workspace ? ` on ${m.workspace.branch}` : ""}${m.note ? ` ${m.note}` : ""}`),
 					...(unread > 0 ? [`${unread} unread report(s) — read_channel "reports".`] : []),
 				].join("\n"),
 				warnings,
@@ -334,7 +328,7 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			if (resolution.runs === 0) {
 				return {
 					ok: false,
-					message: `${input.member} was not rated: it never started${resolution.note ? ` (${resolution.note})` : ""} — there is no outcome to rate`,
+					message: `${input.member} was not rated: it never started${resolution.note ? ` (${resolution.note})` : ""} — there is no outcome to rate${fleet.copyOf ? ` (work from before this copy is not rated again)` : ""}`,
 				};
 			}
 			// A member with no spec has no dimensions: its name set, an agent

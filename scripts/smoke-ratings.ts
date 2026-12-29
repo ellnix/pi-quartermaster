@@ -4,10 +4,9 @@
  * exactly the correction, and the refusals (unknown id, no note, an
  * unjustified top band, evidence no longer on file) change nothing.
  *
- *   PI_CODING_AGENT_DIR=/tmp/qm-ratings npx tsx scripts/smoke-ratings.ts
+ *   npx tsx scripts/smoke-ratings.ts
  */
 
-process.env.PI_CODING_AGENT_DIR ??= "/tmp/qm-ratings-agent-dir";
 
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -16,7 +15,8 @@ import { createEngine } from "../src/create-engine.ts";
 import { loadEvidence, recordOutcome, withEvidenceLock } from "../src/matching/evidence.ts";
 import { appendRating, findRating, ratingsFile } from "../src/matching/ratings.ts";
 
-fs.rmSync(process.env.PI_CODING_AGENT_DIR, { recursive: true, force: true });
+// Private to this run: a fixed path collides with a concurrent one.
+process.env.PI_CODING_AGENT_DIR = fs.mkdtempSync(`${os.tmpdir()}/qm-ratings-agent-`);
 
 let failures = 0;
 function ok(name: string, got: boolean, detail = ""): void {

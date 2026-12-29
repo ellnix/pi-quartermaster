@@ -37,7 +37,7 @@ export function runningFleets(): Fleet[] {
  * Entries nobody can navigate back to: those pi's tree selector hides, and
  * extension messages, which selecting moves to the parent of.
  */
-const BOOKKEEPING = new Set(["usage", "model_change", "thinking_level_change", "custom", "label", "session_info", "context_edit", "custom_message"]);
+export const BOOKKEEPING = new Set(["usage", "model_change", "thinking_level_change", "custom", "label", "session_info", "context_edit", "custom_message"]);
 
 /** The last entry of a branch the user can return to. */
 export function reachedEntry(branch: ReadonlyArray<{ id: string; type: string }>): string | null {

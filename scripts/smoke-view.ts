@@ -23,7 +23,7 @@ import { recordDir } from "../src/config/paths.ts";
 import { Fleet } from "../src/fleet/fleet.ts";
 import { appendAsk, appendChannel, appendReport, appendResolution } from "../src/fleet/record.ts";
 import { registerFleet } from "../src/fleet/registry.ts";
-import { conversation, correspondence, mailboxes, viewTeam, watchConversation, type TeamView } from "../src/fleet/view.ts";
+import { conversation, correspondence, mailboxes, sessionUsage, viewTeam, watchConversation, type TeamView } from "../src/fleet/view.ts";
 
 const checks: Array<[string, boolean]> = [];
 const ok = (label: string, cond: boolean) => checks.push([label, cond]);
@@ -169,6 +169,7 @@ const lookAtAll = (dir: string) => {
 	const t = viewTeam(dir);
 	for (const m of t.members) {
 		conversation(t, m.name);
+		sessionUsage(t, m.name);
 		correspondence(t, m.name);
 		mailboxes(t, m.name);
 	}
@@ -194,7 +195,7 @@ ok("nor to the quartermaster's session", parent.getEntries().length === 0);
 	fs.appendFileSync(file, `${JSON.stringify(late)}\n`);
 	ok("as far as a revive would resume it", !said(t, "alice").includes("UNRECORDED") && said(t, "alice") === JSON.stringify(talk.messages));
 	ok("which cannot be watched", watchConversation(t, "alice", () => {}) === undefined);
-	ok("one that never spoke is empty", conversation(t, "bob").messages.length === 0);
+	ok("one that never spoke is empty", conversation(t, "bob").messages.length === 0 && sessionUsage(t, "bob") === undefined);
 	ok("its mail is there", letters(t).join() === "FIRST-NOTE" && mailboxes(t, "alice").length === 3);
 	fs.writeFileSync(path.join(dead, "owner.json"), JSON.stringify({ pid: process.ppid }));
 	const other = viewTeam(dead);
@@ -204,11 +205,12 @@ ok("nor to the quartermaster's session", parent.getEntries().length === 0);
 // A fleet convened by older code, met after /reload: its fields, and of its methods only what view.ts may count on.
 {
 	const all: Set<unknown> = (globalThis as any)[Symbol.for("pi-quartermaster.fleets")];
-	const now = JSON.stringify([viewTeam(record), conversation(team, "alice")]);
+	const read = () => JSON.stringify([viewTeam(record), conversation(team, "alice"), sessionUsage(team, "alice")]);
+	const now = read();
 	const old = Object.assign(Object.create({ get convened() { return true; }, get record() { return record; } }), fleet);
 	all.delete(fleet);
 	all.add(old);
-	ok("a fleet of older code reads the same", old.status === undefined && JSON.stringify([viewTeam(record), conversation(team, "alice")]) === now);
+	ok("a fleet of older code reads the same", old.status === undefined && read() === now);
 	const unwatch = watchConversation(team, "alice", () => {});
 	ok("and can be watched", unwatch !== undefined);
 	unwatch!();
@@ -217,11 +219,17 @@ ok("nor to the quartermaster's session", parent.getEntries().length === 0);
 }
 
 const live = conversation(team, "alice").messages;
+const used = sessionUsage(team, "alice")!;
+ok("an open session's usage is known", used.live && used.assistantMessages === 2 && used.toolCalls === 1 && used.tokens.output > 0 && used.context! > 0 && used.window === model.contextWindow);
+ok("one that never ran has used nothing", sessionUsage(team, "bob")!.tokens.total === 0);
 await fleet.removeMember({ member: "alice", reason: "done", force: true });
 {
 	const t = viewTeam(record);
 	ok("a removed member stays, its mailboxes closed", seen(t, "alice").state === "removed" && mailboxes(t, "alice").every((b) => b.closed));
 	const filed = conversation(t, "alice");
+	const { context, window, live: open, ...spent } = sessionUsage(t, "alice")!;
+	const { context: before, window: _w, live: _l, ...counted } = used;
+	ok("and the same usage", !open && window === undefined && JSON.stringify(spent) === JSON.stringify(counted) && context === before);
 	ok("its file holds the conversation it had open", !filed.live && JSON.stringify(filed.messages) === JSON.stringify(live));
 }
 const ending = fleet.dissolve();

@@ -45,7 +45,7 @@ function promptOf(tui: TUI): CustomEditor | undefined {
  * Returns how to take it down.
  */
 export function mountStrip(ctx: ExtensionContext, key: KeyId, recordOf: () => string | undefined): () => void {
-	const { ui, cwd } = ctx;
+	const { ui } = ctx;
 	let team: TeamView | undefined;
 	let shown = "";
 	let tui: TUI | undefined;
@@ -115,7 +115,7 @@ export function mountStrip(ctx: ExtensionContext, key: KeyId, recordOf: () => st
 			select(members[(at + members.length - 1) % members.length].name);
 		} else if (matchesKey(data, "enter")) {
 			open = true;
-			openMember(ui, team, members[at].name, cwd, () => (open = false));
+			openMember(ctx, team, members[at].name, () => (open = false));
 		} else if (matchesKey(data, "escape") || matchesKey(data, key)) {
 			select(undefined);
 		} else {

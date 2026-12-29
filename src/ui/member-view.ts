@@ -1,19 +1,33 @@
 /**
  * One member's view, over the whole screen: its conversation, what it and the
- * quartermaster wrote to each other, and its mailboxes. Read-only.
+ * quartermaster wrote to each other, its mailboxes, and its session's details.
+ * Read-only.
  *
  * It is an overlay because in regular mode pi redraws everything, scrollback
  * included, whenever something above the screen changes; an inline view this
  * tall would push the quartermaster's live transcript there.
  */
 
-import { getMarkdownTheme, type ExtensionUIContext, type KeybindingsManager, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
-import { Container, Markdown, matchesKey, Spacer, Text, truncateToWidth, type Component, type Focusable, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { conversation, correspondence, journalLength, mailboxes, viewTeam, watchConversation, type MemberView, type TeamView } from "../fleet/view.ts";
+import { getMarkdownTheme, type ExtensionContext, type KeybindingsManager, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
+import { Container, Markdown, matchesKey, Spacer, stripTerminalSequences, Text, truncateToWidth, visibleWidth, type Component, type Focusable, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import * as fs from "node:fs";
+import {
+	conversation,
+	correspondence,
+	journalLength,
+	mailboxes,
+	sessionPath,
+	sessionUsage,
+	viewTeam,
+	watchConversation,
+	type MemberView,
+	type SessionUsage,
+	type TeamView,
+} from "../fleet/view.ts";
 import type { ChannelEntry } from "../fleet/record.ts";
 import { Transcript } from "./transcript.ts";
 
-const TABS = ["Conversation", "Quartermaster", "Mailboxes"] as const;
+const TABS = ["Conversation", "Quartermaster", "Mailboxes", "Details"] as const;
 /** How often the member's state and mail are read again; its conversation tells of itself. */
 const LOOK_MS = 1000;
 
@@ -33,15 +47,15 @@ export function mark(member: MemberView, theme: Theme): string {
 	return theme.fg(color, text);
 }
 
-export function openMember(ui: ExtensionUIContext, team: TeamView, member: string, cwd: string, closed: () => void): void {
-	void ui
-		.custom<void>((tui, theme, keys, done) => new MemberScreen(tui, theme, keys, team, member, cwd, done, closed), {
+export function openMember(ctx: ExtensionContext, team: TeamView, member: string, closed: () => void): void {
+	void ctx.ui
+		.custom<void>((tui, theme, keys, done) => new MemberScreen(tui, theme, keys, ctx, team, member, done, closed), {
 			overlay: true,
 			overlayOptions: { width: "100%", maxHeight: "100%", anchor: "top-left" },
 		})
 		.catch((err) => {
 			closed();
-			ui.notify(`${member} cannot be shown: ${String(err)}`, "error");
+			ctx.ui.notify(`${member} cannot be shown: ${String(err)}`, "error");
 		});
 }
 
@@ -57,15 +71,21 @@ class MemberScreen implements Component, Focusable {
 	private tab = 0;
 	/** The first line shown; at the end it follows what is written, scrolled up it stays. */
 	private top = 0;
-	private follow = true;
+	private follow = true; // Only where the latest is at the end: in the first two tabs.
 	private page = 1;
 	private transcript: Transcript;
-	private mail = new Container();
-	private mailShown = "";
+	/** What every tab but the conversation shows. */
+	private panel = new Container();
+	private panelShown = "";
+	/** Where PageUp and PageDown stop in it. */
+	private stops = new Set<Component>();
+	private width = 80;
+	/** Usage counted from a file, and which reading of it. */
+	private filed?: { key: string; usage?: SessionUsage };
 	/** The conversation has changed since it was drawn. */
 	private stale = true;
 	/** What could not be read, each until its own next success. */
-	private problems: { team?: string; conversation?: string; mail?: string } = {};
+	private problems: { team?: string; conversation?: string; panel?: string } = {};
 	/** Of a team that does not run here, the journal's length when last read. */
 	private length?: number;
 	private unwatch?: () => void;
@@ -76,13 +96,13 @@ class MemberScreen implements Component, Focusable {
 		private tui: TUI,
 		private theme: Theme,
 		private keys: KeybindingsManager,
+		private ctx: ExtensionContext,
 		private team: TeamView,
 		private member: string,
-		cwd: string,
 		private done: () => void,
 		private closed: () => void,
 	) {
-		this.transcript = new Transcript(tui, this.self?.cwd ?? cwd);
+		this.transcript = new Transcript(tui, this.self?.cwd ?? ctx.cwd);
 		this.watch();
 		this.timer = setInterval(() => this.look(), LOOK_MS);
 		this.timer.unref();
@@ -131,7 +151,7 @@ class MemberScreen implements Component, Focusable {
 		const changed = JSON.stringify([this.team.life, this.self]) !== before;
 		// Its session may have closed, which leaves the file.
 		if (changed) this.stale = true;
-		if (changed || (this.tab > 0 && this.readMail())) this.tui.requestRender();
+		if (changed || (this.tab > 0 && this.readPanel())) this.tui.requestRender();
 	}
 
 	/** A file that is gone or unreadable is said so, not thrown into pi's render. */
@@ -144,17 +164,20 @@ class MemberScreen implements Component, Focusable {
 		}
 	}
 
-	/** Read the open mail tab; false when it is as it was. */
-	private readMail(): boolean {
+	/** Read the open tab, unless it is the conversation; false when it is as it was. */
+	private readPanel(): boolean {
 		let changed = false;
-		this.attempt("mail", () => {
+		this.attempt("panel", () => {
 			const letters = this.tab === 1 ? correspondence(this.team, this.member) : [];
 			const boxes = this.tab === 2 ? mailboxes(this.team, this.member) : [];
-			const now = JSON.stringify([this.tab, letters, boxes]);
-			changed = now !== this.mailShown;
+			const details = this.tab === 3 ? this.details() : [];
+			const now = JSON.stringify([this.tab, letters, boxes, details]);
+			changed = now !== this.panelShown;
 			if (!changed) return;
-			this.mailShown = now;
-			this.mail.clear();
+			this.panelShown = now;
+			this.panel.clear();
+			this.stops.clear();
+			for (const [label, value] of details) this.panel.addChild(new Text(`${this.theme.fg("accent", label.padEnd(13))}${plain(value)}`, 1, 0));
 			for (const letter of letters) {
 				if (letter.kind === "message") {
 					this.message(letter.message);
@@ -173,31 +196,74 @@ class MemberScreen implements Component, Focusable {
 			}
 			for (const box of boxes) {
 				const last = box.lastAt === undefined ? "empty" : `${box.messages.length} · last ${time(box.lastAt)}`;
-				this.mail.addChild(new Text(this.theme.bold(`${box.name}  ${box.from} → ${box.to}`) + this.theme.fg("dim", `  ${last}${box.closed ? " · closed" : ""}`), 1, 0));
-				for (const message of box.messages) this.message(message);
-				this.mail.addChild(new Spacer(1));
+				const heading = new Text(this.theme.bold(`${box.name}  ${box.from} → ${box.to}`) + this.theme.fg("dim", `  ${last}${box.closed ? " · closed" : ""}`), 1, 0);
+				this.panel.addChild(heading);
+				// The first message is stopped at together with the mailbox it is in.
+				this.stops.add(heading);
+				box.messages.forEach((message, i) => this.message(message, i > 0));
+				this.panel.addChild(new Spacer(1));
 			}
-			if (this.mail.children.length === 0) this.mail.addChild(new Text(this.theme.fg("dim", "nothing yet"), 1, 0));
+			if (this.panel.children.length === 0) this.panel.addChild(new Text(this.theme.fg("dim", "nothing yet"), 1, 0));
 		});
 		return changed;
 	}
 
-	private message({ id, from, to, ts, body }: ChannelEntry): void {
-		this.entry(`${from} → ${to} · ${id} · ${time(ts)}`, body);
+	private message({ id, from, to, ts, body }: ChannelEntry, stop = true): void {
+		this.entry(`${from} → ${to} · ${id} · ${time(ts)}`, body, stop);
 	}
 
-	private entry(heading: string, body: string): void {
-		this.mail.addChild(new Text(this.theme.fg("accent", plain(heading)), 1, 0));
-		this.mail.addChild(new Markdown(plain(body), 3, 0, getMarkdownTheme()));
-		this.mail.addChild(new Spacer(1));
+	private entry(heading: string, body: string, stop = true): void {
+		const head = new Text(this.theme.fg("accent", plain(heading)), 1, 0);
+		if (stop) this.stops.add(head);
+		this.panel.addChild(head);
+		this.panel.addChild(new Markdown(plain(body), 3, 0, getMarkdownTheme()));
+		this.panel.addChild(new Spacer(1));
+	}
+
+	/** The session in label and value; what is not known says so. */
+	private details(): Array<[string, string]> {
+		const me = this.self;
+		if (!me) return [];
+		const file = sessionPath(this.team, this.member);
+		const key = `${this.team.life} ${me.state} ${file} ${me.entryId}`;
+		let usage = this.filed?.usage;
+		let failed = "";
+		if (this.filed?.key !== key) {
+			try {
+				usage = sessionUsage(this.team, this.member);
+				// A file is not read again until the member has got further.
+				this.filed = usage?.live ? undefined : { key, usage };
+			} catch (err) {
+				usage = undefined;
+				failed = ` (${String(err)})`;
+			}
+		}
+		const count = (n?: number | null) => n?.toLocaleString("en-US") ?? "unknown";
+		const slash = me.model?.indexOf("/") ?? -1;
+		const window = usage?.window ?? (slash > 0 ? this.ctx.modelRegistry.find(me.model!.slice(0, slash), me.model!.slice(slash + 1))?.contextWindow : undefined);
+		const share = usage?.context && window ? ` (${Math.round((usage.context / window) * 100)}%)` : "";
+		const { worktree } = me;
+		return [
+			["model", me.model ?? "unknown"],
+			["state", me.was ? `${me.state} (was ${me.was})` : me.state],
+			["tokens", usage ? `${count(usage.tokens.input)} input · ${count(usage.tokens.output)} output` : `unknown${failed}`],
+			["cache", usage ? `${count(usage.tokens.cacheRead)} read · ${count(usage.tokens.cacheWrite)} write` : "unknown"],
+			// pi counts 0 for a model it has no price for, and for a free one.
+			["cost", !usage ? "unknown" : usage.cost > 0 || usage.tokens.total === 0 ? `$${usage.cost.toFixed(4)}` : "unknown (pi has no price for it)"],
+			["context", `${count(usage?.context)} of ${count(window || undefined)}${share}`],
+			["turns", count(usage?.assistantMessages)],
+			["tool calls", count(usage?.toolCalls)],
+			["session file", file ?? "not written yet"],
+			["worktree", worktree ? `${worktree.path}${fs.existsSync(worktree.path) ? "" : " (gone)"}` : "none: the user's own tree"],
+			["branch", worktree ? (worktree.branch ?? "unknown") : "none of its own"],
+		];
 	}
 
 	private openTab(tab: number): void {
 		this.tab = (tab + TABS.length) % TABS.length;
 		this.top = 0;
-		// The latest mailbox comes first; everything else ends with the latest.
-		this.follow = this.tab !== 2;
-		if (this.tab > 0) this.readMail();
+		this.follow = this.tab < 2;
+		if (this.tab > 0) this.readPanel();
 	}
 
 	handleInput(data: string): void {
@@ -207,8 +273,10 @@ class MemberScreen implements Component, Focusable {
 		else if (matchesKey(data, "shift+tab") || matchesKey(data, "left")) this.openTab(this.tab - 1);
 		else if (keys.matches(data, "tui.select.up")) this.scroll(-1);
 		else if (keys.matches(data, "tui.select.down")) this.scroll(1);
-		else if (keys.matches(data, "tui.select.pageUp")) this.scroll(-this.page);
-		else if (keys.matches(data, "tui.select.pageDown")) this.scroll(this.page);
+		else if (keys.matches(data, "tui.select.pageUp")) this.jump(-1);
+		else if (keys.matches(data, "tui.select.pageDown")) this.jump(1);
+		else if (matchesKey(data, "b")) this.scroll(-this.page);
+		else if (matchesKey(data, "space")) this.scroll(this.page);
 		else if (matchesKey(data, "home")) this.scroll(Number.NEGATIVE_INFINITY);
 		else if (matchesKey(data, "end")) this.scroll(Number.POSITIVE_INFINITY);
 		else if (keys.matches(data, "app.tools.expand")) this.transcript.toggleExpanded();
@@ -227,9 +295,26 @@ class MemberScreen implements Component, Focusable {
 		this.follow = false;
 	}
 
+	/** To where the previous or next message, call or letter begins, or to the end that way. */
+	private jump(way: -1 | 1): void {
+		const shown = this.tab === 0 ? this.transcript : this.panel;
+		const starts: number[] = [];
+		let line = 0;
+		for (const child of shown.children) {
+			const lines = child.render(this.width);
+			// Components of the conversation begin with a blank line, or have nothing to show.
+			const first = lines.findIndex((l) => stripTerminalSequences(l).trim() !== "");
+			if (first >= 0 && (this.tab === 0 || this.stops.has(child))) starts.push(line + first);
+			line += lines.length;
+		}
+		const next = way > 0 ? starts.find((s) => s > this.top) : starts.filter((s) => s < this.top).at(-1);
+		this.scroll(next === undefined ? way * Number.POSITIVE_INFINITY : next - this.top);
+	}
+
 	render(width: number): string[] {
 		const { theme } = this;
-		const what = this.tab === 0 ? "conversation" : "mail";
+		this.width = width;
+		const what = this.tab === 0 ? "conversation" : "panel";
 		let text: readonly string[] = [];
 		if (this.stale && what === "conversation") {
 			// Its state changes with its conversation.
@@ -239,33 +324,34 @@ class MemberScreen implements Component, Focusable {
 				this.stale = false;
 			});
 		}
-		if (!this.problems[what]) this.attempt(what, () => (text = (what === "mail" ? this.mail : this.transcript).render(width)));
+		if (!this.problems[what]) this.attempt(what, () => (text = (what === "panel" ? this.panel : this.transcript).render(width)));
 		if (this.problems[what]) text = [theme.fg("error", ` ${this.problems[what]}`)];
 		this.page = Math.max(1, this.tui.terminal.rows - 4);
 		const room = Math.max(0, text.length - this.page);
 		if (this.follow || this.top > room) this.top = room;
-		this.follow = this.tab !== 2 && this.top === room;
+		this.follow = this.tab < 2 && this.top === room;
 		const { top } = this;
 		const body = text.slice(top, top + this.page);
 
 		const me = this.self;
 		const state = this.problems.team ?? (me ? [me.was ? `${me.state} (was ${me.was})` : me.state, me.model, me.note && plain(me.note).replace(/\s+/g, " ")].filter(Boolean).join(" · ") : "");
 		const tabs = TABS.map((name, i) => (i === this.tab ? theme.inverse(` ${name} `) : theme.fg("muted", ` ${name} `))).join(" ");
+		const only = `${theme.inverse(` ${TABS[this.tab]} `)} ${theme.fg("muted", `${this.tab + 1}/${TABS.length}`)}`;
 		const below = room - top;
 		return [
 			` ${me ? mark(me, theme) : ""} ${theme.bold(this.member)}  ${theme.fg("dim", state)}`,
-			` ${tabs}`,
+			` ${visibleWidth(tabs) < width ? tabs : only}`,
 			theme.fg("border", "─".repeat(width)),
 			...body,
 			...Array.from({ length: this.page - body.length }, () => ""),
-			theme.fg("dim", ` esc close · tab next · ↑↓ scroll${below > 0 ? ` · ${below} more below` : ""}`),
+			theme.fg("dim", ` esc close · tab next · PgUp/PgDn item · ↑↓ line · space/b page${below > 0 ? ` · ${below} more below` : ""}`),
 		].map((line) => truncateToWidth(line, width, "…", true));
 	}
 
 	invalidate(): void {
 		this.transcript.invalidate();
 		// Headings hold the theme's colors.
-		this.mailShown = "";
-		if (this.tab > 0) this.readMail();
+		this.panelShown = "";
+		if (this.tab > 0) this.readPanel();
 	}
 }

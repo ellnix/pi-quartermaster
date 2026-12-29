@@ -11,10 +11,12 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
 	buildSessionContext,
+	calculateContextTokens,
 	migrateSessionEntries,
 	parseSessionEntries,
 	type AgentSessionEvent,
 	type SessionEntry,
+	type SessionStats,
 } from "@earendil-works/pi-coding-agent";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -43,6 +45,7 @@ export interface MemberView {
 	entryId: string | null;
 	/** Where it works, when that is not the user's own tree. */
 	cwd?: string;
+	worktree?: { path: string; branch?: string };
 }
 
 export interface TeamView {
@@ -79,6 +82,7 @@ export function viewTeam(recordPath: string): TeamView {
 				sessionFile: m.sessionFile,
 				entryId: m.entryId ?? null,
 				cwd: m.placement?.cwd,
+				worktree: m.placement && m.placement.mode !== "shared" ? { path: m.placement.path, branch: m.placement.branch } : undefined,
 			};
 		}),
 		channels: team.channels.map(({ id, name, from, to, closed }) => ({
@@ -171,11 +175,77 @@ const sessionOf = (team: TeamView, member: string) => {
 export function conversation(team: TeamView, member: string): Conversation {
 	const session = sessionOf(team, member);
 	if (session) return { messages: [...session.messages], streaming: session.state.streamingMessage, live: true };
+	const filed = readFiled(team, member);
+	return { messages: filed ? buildSessionContext(filed.entries, filed.entryId).messages : [], live: false };
+}
+
+/** Where a member's session file is; undefined while nothing has been written. */
+export function sessionPath(team: TeamView, member: string): string | undefined {
 	const { sessionFile, entryId } = team.members.find((m) => m.name === member) ?? {};
-	if (!sessionFile || !entryId) return { messages: [], live: false };
-	const entries = parseSessionEntries(fs.readFileSync(path.join(memberSessionsDir(team.recordPath), path.basename(sessionFile)), "utf8"));
+	return sessionFile && entryId ? path.join(memberSessionsDir(team.recordPath), path.basename(sessionFile)) : undefined;
+}
+
+function readFiled(team: TeamView, member: string): { entries: SessionEntry[]; entryId: string } | undefined {
+	const file = sessionPath(team, member);
+	if (!file) return undefined;
+	const entries = parseSessionEntries(fs.readFileSync(file, "utf8"));
 	migrateSessionEntries(entries);
-	return { messages: buildSessionContext(entries.filter((e): e is SessionEntry => e.type !== "session"), entryId).messages, live: false };
+	return {
+		entries: entries.filter((e): e is SessionEntry => e.type !== "session"),
+		entryId: team.members.find((m) => m.name === member)!.entryId!,
+	};
+}
+
+export interface SessionUsage extends Pick<SessionStats, "tokens" | "cost" | "assistantMessages" | "toolCalls"> {
+	/** Tokens in the context; null when only the next answer will tell. */
+	context: number | null;
+	/** The model's window, which a file does not hold. */
+	window?: number;
+	live: boolean;
+}
+
+/**
+ * What a member's session has used: pi's own count of an open one, the same
+ * count over the file otherwise. Undefined while there is neither.
+ */
+export function sessionUsage(team: TeamView, member: string): SessionUsage | undefined {
+	const session = sessionOf(team, member);
+	if (session) {
+		const { tokens, cost, assistantMessages, toolCalls, contextUsage } = session.getSessionStats();
+		return { tokens, cost, assistantMessages, toolCalls, context: contextUsage?.tokens ?? null, window: contextUsage?.contextWindow, live: true };
+	}
+	const filed = readFiled(team, member);
+	if (!filed) return undefined;
+	const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+	const usage: SessionUsage = { tokens, cost: 0, assistantMessages: 0, toolCalls: 0, context: null, live: false };
+	// Like pi, everything in the file, branches left behind included: it was spent.
+	for (const entry of filed.entries) {
+		const message = entry.type === "message" ? entry.message : undefined;
+		if (message?.role === "assistant") {
+			usage.assistantMessages += 1;
+			usage.toolCalls += message.content.filter((c) => c.type === "toolCall").length;
+		}
+		const spent =
+			message?.role === "assistant" || message?.role === "toolResult"
+				? message.usage
+				: entry.type === "usage" || entry.type === "compaction" || entry.type === "branch_summary"
+					? entry.usage
+					: undefined;
+		if (!spent) continue;
+		for (const kind of ["input", "output", "cacheRead", "cacheWrite"] as const) {
+			tokens[kind] += spent[kind];
+			tokens.total += spent[kind];
+		}
+		usage.cost += spent.cost.total;
+	}
+	// The last answer says how full the context was, unless it has been compacted since.
+	const byId = new Map(filed.entries.map((e) => [e.id, e]));
+	for (let e = byId.get(filed.entryId); e && e.type !== "compaction"; e = byId.get(e.parentId ?? "")) {
+		if (e.type !== "message" || e.message.role !== "assistant" || e.message.stopReason === "aborted" || e.message.stopReason === "error") continue;
+		usage.context = calculateContextTokens(e.message.usage) || null;
+		if (usage.context) break;
+	}
+	return usage;
 }
 
 /**

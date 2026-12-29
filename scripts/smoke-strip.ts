@@ -71,7 +71,7 @@ class FakeTerminal {
 	setProgramStatus() {}
 }
 const terminal = new FakeTerminal();
-const DOWN = "\x1b[B", UP = "\x1b[A", RIGHT = "\x1b[C", ENTER = "\r", ESC = "\x1b", TAB = "\t", PAGE_UP = "\x1b[5~";
+const DOWN = "\x1b[B", UP = "\x1b[A", RIGHT = "\x1b[C", ENTER = "\r", ESC = "\x1b", TAB = "\t", PAGE_UP = "\x1b[5~", PAGE_DOWN = "\x1b[6~", HOME = "\x1b[H", END = "\x1b[F";
 
 const write = (file: string, content: string) => {
 	fs.mkdirSync(path.dirname(path.join(agentDir, file)), { recursive: true });
@@ -205,12 +205,12 @@ try {
 	await until("the view", inView);
 	ok("Enter opens the selected member, full screen", /alice/.test(screen()[0]) && screen().length === terminal.rows && strip() === undefined);
 	await until("the calls", () => shows("REPORT-TEXT"));
-	ok("the conversation has the message and pi's tool rows", shows("PLEASE-LOOK") || (await press(PAGE_UP), shows("PLEASE-LOOK")));
+	ok("the conversation has the message and pi's tool rows", shows("PLEASE-LOOK") || (await press("b"), shows("PLEASE-LOOK")));
 	await press("\x1b[F");
 	release();
 	await until("the end of the answer", () => shows("THE-END"));
 	ok("it follows the end, live", !shows("more below"));
-	await press(PAGE_UP);
+	await press("b");
 	ok("and scrolls back", !shows("THE-END") && shows("more below"));
 	const above = screen().slice(3, -1).join();
 	fleet.message("alice", "AGAIN", false);
@@ -219,11 +219,49 @@ try {
 
 	await press(TAB);
 	ok("the correspondence", shows("quartermaster → alice · m1") && shows("PLEASE-LOOK") && shows("report r1 (partial)") && shows("REPORT-TEXT red"));
+	fs.appendFileSync(path.join(fleet.record, "channels", "ask.jsonl"), `${JSON.stringify({ id: "m2", channel: "ask", ts: Date.now(), from: "alice", to: "bob", body: Array(12).fill("SECOND").join("\n\n") })}\n`);
 	await press(TAB);
 	ok("the mailboxes", shows("ask  alice → bob") && shows("MAIL-TO-BOB"));
+	resize(100, 9);
+	/** Stand at the start, press a key until nothing moves, and note what is on top each time. */
+	const tops = async (key: string, from: string) => {
+		await press(from);
+		const seen = [screen()[3].trim()];
+		for (;;) {
+			await press(key);
+			const top = screen()[3].trim();
+			if (top === seen.at(-1)) return seen.join(" | ");
+			seen.push(top);
+		}
+	};
+	const boxes = await tops(PAGE_DOWN, HOME);
+	ok("PageDown stops at each mailbox message, the first with its mailbox", /^ask {2}alice → bob.* \| alice → bob · m2/.test(boxes));
+	await press("\x1b[Z");
+	const down = await tops(PAGE_DOWN, HOME);
+	ok("and at each letter", /^quartermaster → alice · m1.* \| alice → quartermaster · report r1/.test(down));
+	ok("PageUp stops at the same ones", /report r1.* \| quartermaster → alice · m1[^|]*$/.test(await tops(PAGE_UP, END)));
+	await press("\x1b[Z");
+	const talk = await tops(PAGE_DOWN, HOME);
+	ok("and at each message and tool call", /PLEASE-LOOK|A message/.test(talk) && / \| read nowhere\.txt/.test(talk) && / \| send/.test(talk) && / \| report/.test(talk) && / \| line 0 \|/.test(talk));
+	await press(HOME, PAGE_DOWN, PAGE_DOWN, PAGE_DOWN, PAGE_DOWN);
+	const [here] = screen().slice(3, 4);
+	await press(DOWN);
+	ok("the arrows still go line by line", screen()[3] !== here && (await press(UP), screen()[3] === here));
+	resize(100, 24);
+	await press("\x1b[Z");
+	const row = (label: string) => screen().find((line) => line.startsWith(` ${label} `))?.slice(14).trim() ?? "";
+	const stats = fleet.members.get("alice").session.getSessionStats();
+	ok(
+		"the details are the session's",
+		row("model") === kid && row("state") === "idle" && row("tokens").startsWith(`${stats.tokens.input.toLocaleString("en-US")} input`) &&
+			row("context").includes(` of ${kids.getModel().contextWindow.toLocaleString("en-US")} (`) && row("tool calls") === String(stats.toolCalls) &&
+			row("turns") === String(stats.assistantMessages) && shows(path.basename(root)) && row("worktree").startsWith("none"),
+	);
+	ok("a price pi does not have is not made up", row("cost").startsWith("unknown"));
+	const details = ["tokens", "cache", "context", "turns", "tool calls"].map(row).join();
 	for (const [columns, rows] of [[30, 10], [12, 6], [200, 50]]) {
 		resize(columns, rows);
-		for (let i = 0; i < 3; i++) {
+		for (let i = 0; i < 4; i++) {
 			await press(TAB);
 			if (!fits() || screen().length !== rows) ok(`the view fits ${columns}x${rows}: ${JSON.stringify(screen())}`, false);
 		}
@@ -304,6 +342,8 @@ try {
 	await press(DOWN, ENTER);
 	await until("a dead member", inView);
 	ok("and its members can still be read", shows("dead (was idle)") && shows("fine"));
+	await press("\x1b[Z");
+	ok("their details too, from the file", ["tokens", "cache", "context", "turns", "tool calls"].map(row).join() === details && row("state") === "dead (was idle)");
 	await press(ESC, ESC);
 	const journal = path.join(record, "journal.jsonl");
 	fs.renameSync(journal, `${journal}.away`);

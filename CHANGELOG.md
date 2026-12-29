@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.7.0]
 ### Added
 - Look at the team from the TUI (#78). A line under the editor shows the
   attached team's members and how each stands, or a dead team that can be

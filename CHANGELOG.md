@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 ### Added
+- Look at the team from the TUI (#78). A line under the editor shows the
+  attached team's members and how each stands, or a dead team that can be
+  revived here. `↓` on an empty prompt selects in it (`view.key` in
+  `authority.jsonc` changes the key) and `Enter` opens a member: its live
+  conversation, its task list, its correspondence with the quartermaster,
+  its mailboxes, and its session's details. Read-only. `scripts/smoke-view.ts` and `scripts/smoke-strip.ts`
+  cover it.
 - Team journal and persisted member sessions, the first step of durable
   teams (#72). Each team record now holds `journal.jsonl`, an append-only
   history from which the team at any revision can be replayed, and the

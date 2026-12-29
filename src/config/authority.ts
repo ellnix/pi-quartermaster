@@ -6,8 +6,9 @@
  * must always escalate to the user, are user-authored policy, not vibes.
  *
  * The file also carries the optional sections that tune behavior rather
- * than permission — `matching` (the always-on cost penalty) and `wake`
- * (whether reports and asks wake the quartermaster).
+ * than permission — `matching` (the always-on cost penalty), `wake`
+ * (whether reports and asks wake the quartermaster) and `view` (the key that
+ * enters the member strip).
  * Absent means the documented defaults, and every malformed value warns
  * and falls back to its default alone: a typo must never quietly change
  * or disable policy.
@@ -15,6 +16,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { Key, type KeyId } from "@earendil-works/pi-tui";
 import { parse as parseJsonc } from "jsonc-parser";
 import { teamDir } from "./paths.ts";
 import type { DiscoveryWarning } from "./agents.ts";
@@ -28,6 +30,8 @@ export interface AuthorityConfig {
 	matching: MatchingPolicy;
 	/** When the quartermaster is woken by the team record; see `wakeOf`. */
 	wake: WakePolicy;
+	/** How the user looks at the team; see `viewOf`. */
+	view: ViewPolicy;
 }
 
 /**
@@ -94,6 +98,14 @@ export const DEFAULT_WAKE: WakePolicy = {
 	debounceMs: 2000,
 };
 
+/** The `view` section: the member strip under the editor. */
+export interface ViewPolicy {
+	/** Enters the strip while the prompt is empty, as pi writes keys: "down", "alt+t". */
+	key: KeyId;
+}
+
+export const DEFAULT_VIEW: ViewPolicy = { key: "down" };
+
 const DEFAULT_AUTHORITY: AuthorityConfig = {
 	// Read-only work never needs a human.
 	autoApprove: ["read", "grep", "find", "ls", "bash:git *", "bash:composer test*", "bash:npm test*"],
@@ -101,6 +113,7 @@ const DEFAULT_AUTHORITY: AuthorityConfig = {
 	escalate: ["bash:rm *", "bash:git push*", "write", "edit"],
 	matching: DEFAULT_MATCHING,
 	wake: DEFAULT_WAKE,
+	view: DEFAULT_VIEW,
 };
 
 export function loadAuthority(warnings: DiscoveryWarning[]): AuthorityConfig {
@@ -140,6 +153,7 @@ export function loadAuthority(warnings: DiscoveryWarning[]): AuthorityConfig {
 		escalate,
 		matching: matchingOf(obj.matching, filePath, warnings),
 		wake: wakeOf(obj.wake, filePath, warnings),
+		view: viewOf(obj.view, filePath, warnings),
 	};
 }
 
@@ -165,6 +179,17 @@ function wakeOf(
 		asks: wakeKind(obj.asks, "asks", filePath, warnings),
 		debounceMs: debounceOf(obj.debounceMs, filePath, warnings),
 	};
+}
+
+/** Read the optional `view` section; an unknown key warns and falls back to the default. */
+function viewOf(value: unknown, filePath: string, warnings: DiscoveryWarning[]): ViewPolicy {
+	if (value === undefined) return DEFAULT_VIEW;
+	const key = (value as { key?: unknown } | null)?.key;
+	if (key === undefined && typeof value === "object" && value !== null && !Array.isArray(value)) return DEFAULT_VIEW;
+	const name = typeof key === "string" ? key.replace(/^((ctrl|shift|alt|super)\+)*/, "") : "";
+	if (name.length === 1 || Object.values(Key).some((known) => known === name)) return { key: key as KeyId };
+	warnings.push({ file: filePath, message: `view.key must be a key such as "down" or "alt+t" — using "${DEFAULT_VIEW.key}"` });
+	return DEFAULT_VIEW;
 }
 
 function wakeKind(

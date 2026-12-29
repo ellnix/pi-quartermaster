@@ -142,7 +142,8 @@ The user's answers, not defaults, decide the team.
    the quartermaster may approve alone versus which always escalate, plus
    the optional `matching` section (`costLambda`, default 0.15; `priorStrength`, default 6) and
    `wake` section (`reports` / `errors` / `asks` as `"immediate"` or
-   `"off"`, `debounceMs`).
+   `"off"`, `debounceMs`), and `view` (`key`, default `"down"`: enters the
+   member strip from an empty prompt).
    The defaults are conservative; only loosen them on the user's
    explicit instruction.
 7. **Validate.** Re-run the smoke check. Every warning is a real defect

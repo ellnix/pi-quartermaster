@@ -102,6 +102,25 @@ engine report with the message, which wakes you through its own switch
 (`wake.errors`, separate from `wake.reports`). The `wake` section of
 `authority.jsonc` turns any of these off.
 
+## Looking at the team
+
+While a team is attached, a line under the editor shows its members and how
+each stands: `●` working, `○` idle, `✗` error, `†` dead. A dead team that can
+be revived here is shown too. Press `↓` on an empty prompt to select in it,
+arrows to move, `Enter` to open a member and `Esc` to go back.
+
+The member's view has five tabs: its conversation, live; its own task list,
+with each task's status and age; what it and the quartermaster wrote to each
+other, permission asks included; its mailboxes, the latest to get a message
+first; and its session's details: model, tokens, cost, context, turns,
+session file, worktree and branch. `PageUp`/`PageDown` go from one message,
+tool call, task or letter to the next, the arrows and the wheel line by
+line, `space` and `b` screen by screen. The view is read-only and adds
+nothing to anyone's context. If another extension wants `↓`, choose another
+key in `authority.jsonc`: `"view": { "key": "alt+t" }`. With an editor
+installed by another extension, the key works only if that editor extends
+pi's `CustomEditor`.
+
 ## Team schemas
 
 The team shapes are written down as **schemas** — markdown files with a
@@ -135,6 +154,8 @@ npx tsx scripts/smoke-wake.ts             # wake digest + debounce check
 npx tsx scripts/smoke-ratings.ts          # rating ids + revise_rating check
 npx tsx scripts/smoke-draw.ts             # draw_tasks sampling check
 npx tsx scripts/smoke-steering.ts          # real-session steering delivery check (faux provider)
+npx tsx scripts/smoke-view.ts              # team view read model check (faux provider)
+npx tsx scripts/smoke-strip.ts             # member strip and view check, both TUI modes (faux provider)
 node scripts/refresh-scores.cjs            # prior suggestions
 ```
 

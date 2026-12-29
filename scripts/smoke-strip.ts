@@ -38,6 +38,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { loadAuthority } from "../src/config/authority.ts";
+import { appendTask, type TaskStatus } from "../src/fleet/record.ts";
 import { Transcript } from "../src/ui/transcript.ts";
 
 const checks: Array<[string, boolean]> = [];
@@ -218,6 +219,18 @@ try {
 	ok("where it stays while more is written", screen().slice(3, -1).join() === above && above.includes("line 4"));
 
 	await press(TAB);
+	ok("a member without tasks says so", shows("alice has not used its task list"));
+	const task = (id: string, action: "add" | "status" | "remove", title: string, status?: TaskStatus, ago = 0) =>
+		appendTask(fleet.record, { ts: Date.now() - ago, member: "alice", task: id, action, title, status });
+	task("t1", "add", "First thing", "todo", 3 * 60_000);
+	task("t2", "add", "Second \x1b[31mthing", "todo", 2 * 3_600_000);
+	task("t1", "status", "First thing", "in_progress");
+	appendTask(fleet.record, { ts: Date.now(), member: "bob", task: "t1", action: "add", title: "BOBS" });
+	await until("the tasks, live", () => shows("● in progress  t1  First thing"));
+	ok("with their status, title and ages", shows("created 3m ago · updated just now") && shows("○ todo         t2  Second thing") && shows("created 2h ago · updated 2h ago") && !shows("BOBS"));
+	for (let i = 3; i < 9; i++) task(`t${i}`, "add", `Thing ${i}`, "done");
+	await until("the later tasks", () => shows("✓ done         t8  Thing 8"));
+	await press(TAB);
 	ok("the correspondence", shows("quartermaster → alice · m1") && shows("PLEASE-LOOK") && shows("report r1 (partial)") && shows("REPORT-TEXT red"));
 	fs.appendFileSync(path.join(fleet.record, "channels", "ask.jsonl"), `${JSON.stringify({ id: "m2", channel: "ask", ts: Date.now(), from: "alice", to: "bob", body: Array(12).fill("SECOND").join("\n\n") })}\n`);
 	await press(TAB);
@@ -240,6 +253,8 @@ try {
 	const down = await tops(PAGE_DOWN, HOME);
 	ok("and at each letter", /^quartermaster → alice · m1.* \| alice → quartermaster · report r1/.test(down));
 	ok("PageUp stops at the same ones", /report r1.* \| quartermaster → alice · m1[^|]*$/.test(await tops(PAGE_UP, END)));
+	await press("\x1b[Z");
+	ok("and at each task", /t2 {2}Second thing \| ● in progress {2}t1.* \| ✓ done +t3 .* \| ✓ done +t4 /.test(await tops(PAGE_DOWN, HOME)));
 	await press("\x1b[Z");
 	const talk = await tops(PAGE_DOWN, HOME);
 	ok("and at each message and tool call", /PLEASE-LOOK|A message/.test(talk) && / \| read nowhere\.txt/.test(talk) && / \| send/.test(talk) && / \| report/.test(talk) && / \| line 0 \|/.test(talk));
@@ -268,7 +283,7 @@ try {
 	const details = ["tokens", "cache", "context", "turns", "tool calls"].map(row).join();
 	for (const [columns, rows] of [[30, 10], [12, 6], [200, 50]]) {
 		resize(columns, rows);
-		for (let i = 0; i < 4; i++) {
+		for (let i = 0; i < 5; i++) {
 			await press(TAB);
 			if (!fits() || screen().length !== rows) ok(`the view fits ${columns}x${rows}: ${JSON.stringify(screen())}`, false);
 		}
@@ -367,9 +382,13 @@ try {
 	await press(DOWN, ENTER);
 	await until("the problem", () => shows("ENOENT"));
 	await press(TAB);
+	ok("a dead member's tasks are read from the record", shows("● in progress  t1  First thing"));
+	for (let i = 1; i < 9; i++) task(`t${i}`, "remove", "");
+	await until("the emptied list", () => shows("no tasks on the list: all have been removed"));
+	await press(TAB);
 	ok("a transcript that is gone hides no mail", shows("report r1 (partial)") && !shows("ENOENT"));
 	await sleep(1100);
-	await press("\x1b[Z", PAGE_UP, PAGE_DOWN);
+	await press("\x1b[Z", "\x1b[Z", PAGE_UP, PAGE_DOWN);
 	ok("and is not forgotten", shows("ENOENT"));
 	fs.renameSync(path.join(record, "away"), path.join(record, "sessions"));
 	script.push(fauxAssistantMessage([fauxToolCall("revive_team", { teamId: path.basename(record) })]));

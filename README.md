@@ -109,13 +109,14 @@ each stands: `●` working, `○` idle, `✗` error, `†` dead. A dead team tha
 be revived here is shown too. Press `↓` on an empty prompt to select in it,
 arrows to move, `Enter` to open a member and `Esc` to go back.
 
-The member's view has four tabs: its conversation, live; what it and the
-quartermaster wrote to each other, permission asks included; its mailboxes,
-the latest to get a message first; and its session's details: model, tokens,
-cost, context, turns, session file, worktree and branch. `PageUp`/`PageDown`
-go from one message, tool call or letter to the next, the arrows and the
-wheel line by line, `space` and `b` screen by screen. The view is read-only
-and adds nothing to anyone's context. If another extension wants `↓`, choose another
+The member's view has five tabs: its conversation, live; its own task list,
+with each task's status and age; what it and the quartermaster wrote to each
+other, permission asks included; its mailboxes, the latest to get a message
+first; and its session's details: model, tokens, cost, context, turns,
+session file, worktree and branch. `PageUp`/`PageDown` go from one message,
+tool call, task or letter to the next, the arrows and the wheel line by
+line, `space` and `b` screen by screen. The view is read-only and adds
+nothing to anyone's context. If another extension wants `↓`, choose another
 key in `authority.jsonc`: `"view": { "key": "alt+t" }`. With an editor
 installed by another extension, the key works only if that editor extends
 pi's `CustomEditor`.

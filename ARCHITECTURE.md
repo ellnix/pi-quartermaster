@@ -619,8 +619,8 @@ neither tells stays unknown.
 
 On top of it, `src/ui/`: `strip.ts` is the line under the editor (a widget),
 which takes keys only while the main editor has the focus and is empty;
-`member-view.ts` is the full view, and `transcript.ts` draws a conversation
-with pi's own components. The view is an overlay, not an inline component: in
+`member-view.ts` is the full view, `transcript.ts` draws a conversation with
+pi's own components, and `panel.ts` the other tabs. The view is an overlay, not an inline component: in
 regular mode pi redraws everything, scrollback included, when a line above
 the screen changes, and a view as tall as the screen would push the live
 transcript there. It gives way to any dialog that takes the focus.

@@ -133,6 +133,8 @@ interface FleetMember {
 	 * settle.
 	 */
 	pendingDelivery: QueuedMessage[];
+	/** Its first run has had its one retry after a failed login check. */
+	loginRetried?: boolean;
 	/** Input handed to the session and not yet seen in its transcript. */
 	inFlight?: QueuedMessage[];
 	/**
@@ -165,6 +167,9 @@ interface OpenChannel {
 /** Tools a member gets when its agent file grants none: read-only. */
 const DEFAULT_TOOLS = ["read", "ls", "find", "grep"];
 
+/** pi refusing a prompt at its login check, before the session has it. */
+const LOGIN_REFUSAL = /^(Authentication failed for|No API key found for)/;
+
 /** A revived or copied member's note until it runs again. */
 const INTERRUPTED = "interrupted mid-run — message it to continue";
 
@@ -191,6 +196,8 @@ const MODEL_SOURCE_LABEL: Record<ModelSource, string> = {
 };
 
 export class Fleet {
+	/** How long a first run refused at the login check waits to be tried again. */
+	static loginRetryMs = 2000;
 	private members = new Map<string, FleetMember>();
 	private teamId?: string;
 	private recordPath?: string;
@@ -1049,7 +1056,8 @@ export class Fleet {
 		switch (event.type) {
 			case "agent_start": {
 				member.runs = (member.runs ?? 0) + 1;
-				if (member.note === INTERRUPTED) member.note = undefined;
+				// Whatever stopped it last, it is running again.
+				if (member.note === INTERRUPTED || member.state === "error") member.note = undefined;
 				// The start that was admitted announced itself: its settle will be
 				// a real run end.
 				if ((member.pendingStarts ?? 0) > 0) member.pendingStarts = (member.pendingStarts ?? 0) - 1;
@@ -1149,7 +1157,7 @@ export class Fleet {
 			// A prompt that throws before returning a promise (a session that
 			// vanished, say) must not escape into the caller's tool call.
 			(opts.closeAdmit ?? ((started: boolean) => this.endAdmit(member, started)))(false);
-			restore?.();
+			(requeue ?? restore)?.();
 			this.failRun(member, what, err instanceof Error ? err.message : String(err));
 			return;
 		}
@@ -1204,7 +1212,15 @@ export class Fleet {
 				this.fileError(member, member.note);
 				return;
 			}
-			restore?.();
+			// Refused before the session accepted it: the input is nowhere but
+			// here, so all of it goes back to the head of the queue.
+			const unsent = !opts.startedAdmit?.() && (member.runs ?? 0) === (opts.runsAtDispatch ?? 0);
+			if (unsent) (requeue ?? restore)?.();
+			else restore?.();
+			if (unsent && !member.runs && !member.loginRetried && LOGIN_REFUSAL.test(error)) {
+				this.retryFirstRun(member, what, error);
+				return;
+			}
 			// The run's own outcome is filed when it settles; this is what the
 			// session refused before or beyond that run.
 			if (member.state === "error") return;
@@ -1213,7 +1229,7 @@ export class Fleet {
 				// is the run's to decide, but the quartermaster must hear that
 				// the message did not arrive.
 				member.note = `${what} failed: ${error}`;
-				this.fileError(member, member.note);
+				this.fileError(member, unsent ? `${member.note}; the message stays queued` : member.note);
 				return;
 			}
 			this.failRun(member, what, error);
@@ -1225,6 +1241,24 @@ export class Fleet {
 				this.checkpoint();
 			},
 		);
+	}
+
+	/**
+	 * A provider's login check can fail once for a login that works, so a
+	 * member's first run gets one more try before anyone is told. It counts as
+	 * preparing meanwhile: messages queue behind its task.
+	 */
+	private retryFirstRun(member: FleetMember, what: string, error: string): void {
+		member.loginRetried = true;
+		member.preparing = true;
+		member.note = `${what} failed at the login check, retrying: ${error.split("\n")[0]}`;
+		this.checkpoint();
+		setTimeout(() => {
+			if (member.state === "removed" || member.state === "dissolved") return;
+			member.preparing = (member.admits ?? 0) > 0 || (member.pendingStarts ?? 0) > 0;
+			member.note = undefined;
+			this.flushDeliveries(member);
+		}, Fleet.loginRetryMs);
 	}
 
 	/**
@@ -1336,7 +1370,14 @@ export class Fleet {
 		// Queued messages stay queued; say so, because a later run will deliver
 		// them and the quartermaster should know they are still waiting.
 		const stranded = member.pendingDelivery.length;
-		this.fileError(member, stranded > 0 ? `${member.note}; ${stranded} queued message(s) still undelivered` : member.note);
+		const received = !!member.runs || !!member.entryId;
+		const task = !member.task
+			? ""
+			: received
+				? "; it has its task"
+				: "; it has NOT received its task, which goes out ahead of your next message";
+		const queued = stranded > 0 ? `; ${stranded} queued message(s) still undelivered` : "";
+		this.fileError(member, `${member.note}${task}${queued}`);
 		this.checkpoint();
 	}
 
@@ -1648,6 +1689,15 @@ export class Fleet {
 		// A steer never absorbs queued follow-ups and never waits behind them:
 		// it is explicitly overtaking them. A run takes a bounded number, so two
 		// peers cannot steer each other every turn without end.
+		// A run refused before it began left input queued that its member never
+		// got. That goes first, a steer included; this message queues behind it,
+		// apart, so the task stays an entry of its own.
+		if (!recipient.preparing && recipient.state === "error" && recipient.pendingDelivery.length > 0) {
+			if (steering) recipient.steersInRun = (recipient.steersInRun ?? 0) + 1;
+			recipient.pendingDelivery.push({ ids, text, mode: steering ? "steer" : "followUp" });
+			this.flushDeliveries(recipient);
+			return "started";
+		}
 		if (steering) {
 			recipient.steersInRun = (recipient.steersInRun ?? 0) + 1;
 			// If the injection is refused, the steer stays at the head, not lost,
@@ -1681,8 +1731,10 @@ export class Fleet {
 
 		// Follow-ups wait for the run to settle. Queued follow-ups go ahead of
 		// this one, in send order; a held steer is not a follow-up and stays put.
-		const waiting = recipient.pendingDelivery.filter((m) => m.mode !== "steer");
-		if (waiting.length > 0) recipient.pendingDelivery = recipient.pendingDelivery.filter((m) => m.mode === "steer");
+		// A queued task is never merged into: a revive drops that entry and sends
+		// the task afresh, and must not take other messages with it.
+		const waiting = recipient.pendingDelivery.filter((m) => m.mode !== "steer" && !m.ids.includes(`task:${recipient.name}`));
+		if (waiting.length > 0) recipient.pendingDelivery = recipient.pendingDelivery.filter((m) => !waiting.includes(m));
 		const outgoing = waiting.length > 0 ? [...waiting.map((m) => m.text), text].join("\n\n") : text;
 		const outgoingIds = [...waiting.flatMap((m) => m.ids ?? []), ...ids];
 		const restore = waiting.length > 0 ? () => recipient.pendingDelivery.unshift(...waiting) : undefined;

@@ -382,7 +382,7 @@ describe("dynamic membership on a live team", () => {
 				ok("a steer during preparation waits in the engine queue", refusing.pendingDelivery.length === 1 && refusing.pendingDelivery[0].mode === "steer");
 				rejectPrompt(new Error("no auth"));
 				await settle();
-				ok("a refused run keeps the steer queued and says it is undelivered", refusing.state === "error" && refusing.pendingDelivery.length === 1 && readReports(runs.recordPath).some((r: any) => r.member === "refuse-steer" && r.summary.includes("1 queued message")));
+				ok("a refused run keeps the steer queued and says it is undelivered", refusing.state === "error" && refusing.pendingDelivery.map((m: any) => m.mode).join() === "followUp,steer" && readReports(runs.recordPath).some((r: any) => r.member === "refuse-steer" && r.summary.includes("2 queued message")));
 			}
 
 			// A steer overtakes a queued follow-up without absorbing it: the follow-up

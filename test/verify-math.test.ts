@@ -8,13 +8,13 @@
  */
 
 import * as fs from "node:fs";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_MATCHING } from "../src/config/authority.ts";
 import { evidenceMean, evidenceSample, loadEvidence, recordOutcome, shiftProblem, shiftTrial } from "../src/matching/evidence.ts";
 import { appendRating, appendRevision, currentRatings, findRating, ratingsFile } from "../src/matching/ratings.ts";
 import { costPenalty } from "../src/matching/matcher.ts";
 import { bandRange, outcomeBand, ratingProblem } from "../src/matching/rating.ts";
-import { GIT_ENV, setEnv, tempDir } from "./helpers.ts";
+import { GIT_ENV, seedMathRandom, setEnv, tempDir } from "./helpers.ts";
 
 const DRAWS = 20000;
 const k = DEFAULT_MATCHING.priorStrength;
@@ -27,13 +27,21 @@ function near(label: string, got: number, want: number, tolerance: number): void
 
 let agentDir = "";
 let restoreEnv: () => void = () => {};
+let seed: { mockRestore: () => void } | undefined;
 
 beforeAll(() => {
 	agentDir = tempDir("qm-math-agent-");
 	restoreEnv = setEnv({ ...GIT_ENV, PI_CODING_AGENT_DIR: agentDir });
 });
 
+beforeEach(() => {
+	// The sampling properties draw from Math.random: each test gets the same stream.
+	seed?.mockRestore();
+	seed = seedMathRandom(20260101);
+});
+
 afterAll(() => {
+	seed?.mockRestore();
 	restoreEnv();
 	fs.rmSync(agentDir, { recursive: true, force: true });
 });

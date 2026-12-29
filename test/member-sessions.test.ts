@@ -127,6 +127,8 @@ describe("member sessions in a real worktree", () => {
 		ok("the run finished", built.state === "idle" && built.runs === 1);
 		ok("HEAD follows the member's commit, after the tool call", headAfterTool === git(tree, "rev-parse", "HEAD") && built.headSha === headAfterTool && git(tree, "log", "-1", "--format=%s") === "work");
 		ok("the first turn created the one session file, in the team record", files().join() === built.sessionFile);
+		const listed = fleet.status().members.find((m: { name: string }) => m.name === "builder")?.sessionFile;
+		ok("team_list gives the session file's full path", listed === path.join(memberSessionsDir(record), built.sessionFile!));
 		ok("the delivered input is no longer in flight", built.inFlight.length === 0 && built.pending.length === 0);
 		ok(
 			"member sessions stay out of the project's session list",

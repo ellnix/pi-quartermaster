@@ -8,7 +8,7 @@ through sanctioned mailboxes whose preambles you author.
 The quartermaster equips the team. It does not command tactics — the
 agents' own skills do that.
 
-**Status:** v0.7.0 — engine implemented (fleet, mailboxes, permissions,
+**Status:** v0.8.0 — engine implemented (fleet, mailboxes, permissions,
 matcher, evidence, skills). Read [ARCHITECTURE.md](ARCHITECTURE.md) for
 the design and its rationale.
 
@@ -53,7 +53,7 @@ surface:
 | Tool | Purpose |
 |---|---|
 | `convene_team` | spawn members with drawn models (or one pinned per member); declare the channel wiring |
-| `team_list` | with no team: the agents and mailbox templates you can convene; with one: members, states, workspaces, open channels, pending asks, unread reports, and each member's task summary |
+| `team_list` | with no team: the agents and mailbox templates you can convene; with one: members, states, workspaces, open channels, pending asks, unread reports, and each member's task summary and session file (`pi --fork` it to inspect) |
 | `get_member_tasks` | the members' own task lists in full: titles, statuses, created/updated times. The quartermaster's "last seen" signal; never urgent, never a wake |
 | `add_member` / `remove_member` | change a live team without re-drawing everyone; removed members stay in the record and stay ratable |
 | `open_mailbox` / `close_mailbox` | wire or shut a channel mid-flight; a closed channel keeps its log |

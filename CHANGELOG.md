@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.8.0]
 ### Changed
 - Tests run on vitest (#80). The standalone smoke scripts under `scripts/`
   are suites under `test/`, and `npm test` runs them; `npm run check`
@@ -10,6 +12,8 @@
 - `↑` leaves the member strip for the prompt, as `Esc` does; `←`/`→` move
   along it.
 ### Added
+- `team_list` shows each member's session file, so the quartermaster can
+  inspect a member with the `pi` CLI, e.g. by forking the session (#73).
 - A GitHub Actions workflow runs `npm ci`, `npm run check` and `npm test`
   on Node 22.19 for every pull request and push to `main` (#80).
 

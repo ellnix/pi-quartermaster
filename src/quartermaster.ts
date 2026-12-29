@@ -99,6 +99,7 @@ export function teamText(status: TeamStatus): { content: { type: "text"; text: s
 			if (m.workspace) {
 				lines.push(`    ${m.workspace.mode === "attach" ? `attached to ${m.workspace.attachedTo}'s worktree` : `worktree on ${m.workspace.branch}`} at ${m.workspace.path}`);
 			}
+			if (m.sessionFile) lines.push(`    session: ${m.sessionFile}`);
 			// The task list's summary: the cheapest progress reading between
 			// reports. Nothing at all means the member has not used its list.
 			if (m.tasks && m.tasks.total > 0) {
@@ -110,6 +111,12 @@ export function teamText(status: TeamStatus): { content: { type: "text"; text: s
 				const last = m.tasks.lastAt !== undefined ? ` · last task ${formatTaskAge(m.tasks.lastAt)}` : "";
 				lines.push(`    tasks: ${counts.join(", ")}${last}`);
 			}
+		}
+		if (status.members.some((m) => m.sessionFile)) {
+			lines.push(
+				'To inspect a session, fork it: `pi --fork <session> --session-dir "$(mktemp -d)" --no-tools -p "<question>"`, ' +
+					"or read the JSONL. Never `pi --session` it: that writes into the member's own file.",
+			);
 		}
 		if (status.openMailboxes.length) {
 			lines.push(`Open mailboxes: ${status.openMailboxes.join(", ")}`);
@@ -465,7 +472,8 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		label: "Team list",
 		description:
 			"List the convened team: members, live status, the model each was drawn on, their " +
-			"descriptions and recommended use, pending permission asks, and unread reports. " +
+			"descriptions and recommended use, pending permission asks, unread reports, and each " +
+			"member's session file, to inspect with the pi CLI. " +
 			"Each member line carries a one-line task summary when the member keeps a task list.",
 		parameters: Type.Object({}),
 		execute: async (_id, _params, _sig, _up, ctx) => teamText(await getEngine(ctx).status()),

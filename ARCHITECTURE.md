@@ -613,8 +613,9 @@ through pi, which may rewrite them. A fleet is read through the static
 `Fleet.inspect`, from its fields alone: after `/reload` it may be an instance
 of older code.
 
-`sessionUsage` is pi's own count for an open session and the same count over
-the file for a closed one; what neither tells stays unknown.
+`sessionUsage` is pi's own count for an open session and the same totals over
+the file for a closed one, whose context is as of the last answer; what
+neither tells stays unknown.
 
 On top of it, `src/ui/`: `strip.ts` is the line under the editor (a widget),
 which takes keys only while the main editor has the focus and is empty;

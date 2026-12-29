@@ -247,6 +247,13 @@ try {
 	const [here] = screen().slice(3, 4);
 	await press(DOWN);
 	ok("the arrows still go line by line", screen()[3] !== here && (await press(UP), screen()[3] === here));
+	// Keys that come in one piece, before anything is drawn in between.
+	const home = (await press(HOME), screen()[3]);
+	const together = (...keys: string[]) => {
+		for (const key of keys) terminal.input(key);
+		return screen().slice(3, -1).some((line) => line.trim() !== "");
+	};
+	ok("keys may come faster than the view is drawn", [PAGE_UP, HOME, UP, "b"].every((key) => together(END, key)) && together(PAGE_DOWN, END, PAGE_DOWN, HOME) && screen()[3] === home);
 	resize(100, 24);
 	await press("\x1b[Z");
 	const row = (label: string) => screen().find((line) => line.startsWith(` ${label} `))?.slice(14).trim() ?? "";
@@ -257,7 +264,7 @@ try {
 			row("context").includes(` of ${kids.getModel().contextWindow.toLocaleString("en-US")} (`) && row("tool calls") === String(stats.toolCalls) &&
 			row("turns") === String(stats.assistantMessages) && shows(path.basename(root)) && row("worktree").startsWith("none"),
 	);
-	ok("a price pi does not have is not made up", row("cost").startsWith("unknown"));
+	ok("a cost of nothing is not passed off as a price", row("cost") === "$0 counted (free, or no price in pi)");
 	const details = ["tokens", "cache", "context", "turns", "tool calls"].map(row).join();
 	for (const [columns, rows] of [[30, 10], [12, 6], [200, 50]]) {
 		resize(columns, rows);
@@ -343,7 +350,7 @@ try {
 	await until("a dead member", inView);
 	ok("and its members can still be read", shows("dead (was idle)") && shows("fine"));
 	await press("\x1b[Z");
-	ok("their details too, from the file", ["tokens", "cache", "context", "turns", "tool calls"].map(row).join() === details && row("state") === "dead (was idle)");
+	ok("their details too, from the file", ["tokens", "cache", "context", "turns", "tool calls"].map(row).join().replace(" at the last answer", "") === details && row("context").endsWith("at the last answer") && row("state") === "dead (was idle)");
 	await press(ESC, ESC);
 	const journal = path.join(record, "journal.jsonl");
 	fs.renameSync(journal, `${journal}.away`);
@@ -362,7 +369,7 @@ try {
 	await press(TAB);
 	ok("a transcript that is gone hides no mail", shows("report r1 (partial)") && !shows("ENOENT"));
 	await sleep(1100);
-	await press("\x1b[Z");
+	await press("\x1b[Z", PAGE_UP, PAGE_DOWN);
 	ok("and is not forgotten", shows("ENOENT"));
 	fs.renameSync(path.join(record, "away"), path.join(record, "sessions"));
 	script.push(fauxAssistantMessage([fauxToolCall("revive_team", { teamId: path.basename(record) })]));

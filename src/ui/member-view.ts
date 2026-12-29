@@ -73,6 +73,8 @@ class MemberScreen implements Component, Focusable {
 	private top = 0;
 	private follow = true; // Only where the latest is at the end: in the first two tabs.
 	private page = 1;
+	/** The last line that can be on top, as last drawn; keys may come faster than that. */
+	private room = Number.MAX_SAFE_INTEGER;
 	private transcript: Transcript;
 	/** What every tab but the conversation shows. */
 	private panel = new Container();
@@ -110,6 +112,10 @@ class MemberScreen implements Component, Focusable {
 
 	private get self() {
 		return this.team.members.find((m) => m.name === this.member);
+	}
+
+	private get what(): "conversation" | "panel" {
+		return this.tab === 0 ? "conversation" : "panel";
 	}
 
 	get focused(): boolean {
@@ -248,9 +254,8 @@ class MemberScreen implements Component, Focusable {
 			["state", me.was ? `${me.state} (was ${me.was})` : me.state],
 			["tokens", usage ? `${count(usage.tokens.input)} input · ${count(usage.tokens.output)} output` : `unknown${failed}`],
 			["cache", usage ? `${count(usage.tokens.cacheRead)} read · ${count(usage.tokens.cacheWrite)} write` : "unknown"],
-			// pi counts 0 for a model it has no price for, and for a free one.
-			["cost", !usage ? "unknown" : usage.cost > 0 || usage.tokens.total === 0 ? `$${usage.cost.toFixed(4)}` : "unknown (pi has no price for it)"],
-			["context", `${count(usage?.context)} of ${count(window || undefined)}${share}`],
+			["cost", !usage ? "unknown" : usage.cost > 0 || usage.tokens.total === 0 ? `$${usage.cost.toFixed(4)}` : "$0 counted (free, or no price in pi)"],
+			["context", `${count(usage?.context)} of ${count(window || undefined)}${share}${usage?.context && !usage.live ? " at the last answer" : ""}`],
 			["turns", count(usage?.assistantMessages)],
 			["tool calls", count(usage?.toolCalls)],
 			["session file", file ?? "not written yet"],
@@ -262,6 +267,7 @@ class MemberScreen implements Component, Focusable {
 	private openTab(tab: number): void {
 		this.tab = (tab + TABS.length) % TABS.length;
 		this.top = 0;
+		this.room = Number.MAX_SAFE_INTEGER;
 		this.follow = this.tab < 2;
 		if (this.tab > 0) this.readPanel();
 	}
@@ -277,8 +283,8 @@ class MemberScreen implements Component, Focusable {
 		else if (keys.matches(data, "tui.select.pageDown")) this.jump(1);
 		else if (matchesKey(data, "b")) this.scroll(-this.page);
 		else if (matchesKey(data, "space")) this.scroll(this.page);
-		else if (matchesKey(data, "home")) this.scroll(Number.NEGATIVE_INFINITY);
-		else if (matchesKey(data, "end")) this.scroll(Number.POSITIVE_INFINITY);
+		else if (matchesKey(data, "home")) this.goTo(0);
+		else if (matchesKey(data, "end")) this.goTo(this.room);
 		else if (keys.matches(data, "app.tools.expand")) this.transcript.toggleExpanded();
 		else return;
 		this.tui.requestRender();
@@ -289,32 +295,40 @@ class MemberScreen implements Component, Focusable {
 		return { handled: true };
 	}
 
-	/** Down by `lines`; render keeps the result within the text, and follows again at its end. */
 	private scroll(lines: number): void {
-		this.top = Math.max(0, this.top + lines);
-		this.follow = false;
+		this.goTo(this.top + lines);
+	}
+
+	/** Put a line on top, as far as there is text; at the end it follows again. */
+	private goTo(line: number): void {
+		this.top = Math.max(0, Math.min(line, this.room));
+		this.follow = this.tab < 2 && this.top === this.room;
 	}
 
 	/** To where the previous or next message, call or letter begins, or to the end that way. */
 	private jump(way: -1 | 1): void {
-		const shown = this.tab === 0 ? this.transcript : this.panel;
-		const starts: number[] = [];
-		let line = 0;
-		for (const child of shown.children) {
-			const lines = child.render(this.width);
-			// Components of the conversation begin with a blank line, or have nothing to show.
-			const first = lines.findIndex((l) => stripTerminalSequences(l).trim() !== "");
-			if (first >= 0 && (this.tab === 0 || this.stops.has(child))) starts.push(line + first);
-			line += lines.length;
-		}
-		const next = way > 0 ? starts.find((s) => s > this.top) : starts.filter((s) => s < this.top).at(-1);
-		this.scroll(next === undefined ? way * Number.POSITIVE_INFINITY : next - this.top);
+		// A problem stands in the tab's place; jumping must not clear it.
+		if (this.problems[this.what]) return;
+		this.attempt(this.what, () => {
+			const shown = this.tab === 0 ? this.transcript : this.panel;
+			const starts: number[] = [];
+			let line = 0;
+			for (const child of shown.children) {
+				const lines = child.render(this.width);
+				// Components of the conversation begin with a blank line, or have nothing to show.
+				const first = lines.findIndex((l) => stripTerminalSequences(l).trim() !== "");
+				if (first >= 0 && (this.tab === 0 || this.stops.has(child))) starts.push(line + first);
+				line += lines.length;
+			}
+			const to = way > 0 ? starts.find((s) => s > this.top) : starts.filter((s) => s < this.top).at(-1);
+			this.goTo(to ?? (way > 0 ? this.room : 0));
+		});
 	}
 
 	render(width: number): string[] {
 		const { theme } = this;
 		this.width = width;
-		const what = this.tab === 0 ? "conversation" : "panel";
+		const { what } = this;
 		let text: readonly string[] = [];
 		if (this.stale && what === "conversation") {
 			// Its state changes with its conversation.
@@ -327,7 +341,8 @@ class MemberScreen implements Component, Focusable {
 		if (!this.problems[what]) this.attempt(what, () => (text = (what === "panel" ? this.panel : this.transcript).render(width)));
 		if (this.problems[what]) text = [theme.fg("error", ` ${this.problems[what]}`)];
 		this.page = Math.max(1, this.tui.terminal.rows - 4);
-		const room = Math.max(0, text.length - this.page);
+		this.room = Math.max(0, text.length - this.page);
+		const { room } = this;
 		if (this.follow || this.top > room) this.top = room;
 		this.follow = this.tab < 2 && this.top === room;
 		const { top } = this;

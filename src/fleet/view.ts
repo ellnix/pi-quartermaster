@@ -223,7 +223,8 @@ export function sessionUsage(team: TeamView, member: string): SessionUsage | und
 		const message = entry.type === "message" ? entry.message : undefined;
 		if (message?.role === "assistant") {
 			usage.assistantMessages += 1;
-			usage.toolCalls += message.content.filter((c) => c.type === "toolCall").length;
+			// Like pi's, a count that takes a file as it finds it.
+			if (Array.isArray(message.content)) usage.toolCalls += message.content.filter((c) => c.type === "toolCall").length;
 		}
 		const spent =
 			message?.role === "assistant" || message?.role === "toolResult"

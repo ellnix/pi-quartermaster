@@ -31,7 +31,7 @@
  *   wins occasionally — the recovery path for wrongly-down-scored
  *   models is built into the arithmetic, not bolted on as policy.
  *
- * scripts/verify-math.ts asserts every property above empirically —
+ * test/verify-math.test.ts asserts every property above empirically —
  * review the assertions, not the algebra.
  *
  * Machine-owned: this file is rewritten freely by the engine. Human

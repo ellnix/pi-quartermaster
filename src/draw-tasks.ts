@@ -7,7 +7,7 @@
 
 import { randomInt } from "node:crypto";
 
-/** A random integer in [0, max). Injectable so the smoke check can pin it. */
+/** A random integer in [0, max). Injectable so a test can pin it. */
 export type RandomInt = (max: number) => number;
 
 /**

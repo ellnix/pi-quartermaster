@@ -1,9 +1,14 @@
 /**
- * Smoke check for the member strip and the member view: pi's own interactive
- * mode on a terminal that is not there, in both TUI modes, with real child
- * sessions on the faux provider (no model spend).
+ * Driver for the member strip and member view tests (see test/strip.test.ts).
+ * Runs pi's own interactive mode on a terminal that is not there, in the mode
+ * given as argv[2] ("regular" or "fullscreen"), against real child sessions on
+ * the faux provider (no model spend). Prints every check as one JSON line
+ * prefixed STRIP-RESULT for the suite to assert.
  *
- *   npx tsx scripts/smoke-strip.ts
+ * Never run by vitest directly: interactive mode is one per process, so the
+ * suite spawns one driver per mode.
+ *
+ *   node --import tsx test/fixtures/strip-driver.ts regular
  */
 
 import { spawnSync } from "node:child_process";
@@ -12,15 +17,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Interactive mode is one per process.
-const mode = process.argv[2] as "regular" | "fullscreen" | undefined;
-if (!mode) {
-	const failed = ["regular", "fullscreen"].filter((m) => {
-		console.log(`${m}:`);
-		return spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), m], { stdio: "inherit", timeout: 120_000 }).status !== 0;
-	});
-	process.exit(failed.length > 0 ? 1 : 0);
-}
+// The driver is one process per mode: pi's interactive mode is one per process.
+const mode = process.argv[2] as "regular" | "fullscreen";
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "qm-strip-")));
 const agentDir = path.join(root, "agent");
@@ -37,9 +35,9 @@ import {
 	type CreateAgentSessionRuntimeFactory,
 } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth, type TUI } from "@earendil-works/pi-tui";
-import { loadAuthority } from "../src/config/authority.ts";
-import { appendTask, type TaskStatus } from "../src/fleet/record.ts";
-import { Transcript } from "../src/ui/transcript.ts";
+import { loadAuthority } from "../../src/config/authority.ts";
+import { appendTask, type TaskStatus } from "../../src/fleet/record.ts";
+import { Transcript } from "../../src/ui/transcript.ts";
 
 const checks: Array<[string, boolean]> = [];
 const ok = (label: string, cond: boolean) => checks.push([label, cond]);
@@ -124,7 +122,7 @@ const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, sessionMan
 	const services = await createAgentSessionServices({
 		cwd,
 		agentDir,
-		resourceLoaderOptions: { additionalExtensionPaths: [process.env.QM_EXTENSION ?? fileURLToPath(new URL("../src/quartermaster.ts", import.meta.url))] },
+		resourceLoaderOptions: { additionalExtensionPaths: [process.env.QM_EXTENSION ?? fileURLToPath(new URL("../../src/quartermaster.ts", import.meta.url))] },
 	});
 	const model = services.modelRuntime.getModel(parent.getModel().provider, parent.getModel().id) ?? parent.getModel();
 	return { ...(await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model })), services, diagnostics: services.diagnostics };
@@ -415,6 +413,7 @@ try {
 } catch (err) {
 	ok(String(err), false);
 }
-for (const [label, passed] of checks) console.log(`  ${label}: ${passed ? "ok" : "WRONG"}`);
+// The suite asserts each check; the driver only reports them.
+console.log("STRIP-RESULT " + JSON.stringify(checks));
 fs.rmSync(root, { recursive: true, force: true });
 process.exit(checks.some(([, passed]) => !passed) ? 1 : 0);

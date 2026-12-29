@@ -2118,6 +2118,14 @@ export class Fleet {
 		return undefined;
 	}
 
+	/** The member's session file, when there is one on disk to hand to `pi`. */
+	private writtenSession(member: FleetMember): string | undefined {
+		const name = sessionFileOf(member);
+		if (!name || !this.recordPath) return undefined;
+		const file = path.join(memberSessionsDir(this.recordPath), name);
+		return fs.existsSync(file) ? file : undefined;
+	}
+
 	status(extraWarnings: string[] = []): TeamStatus {
 		// The task log is replayed once per status call, not once per member.
 		const taskLists = this.recordPath ? replayMemberTasks(this.recordPath) : new Map<string, MemberTaskList>();
@@ -2130,6 +2138,7 @@ export class Fleet {
 			modelSource: m.modelSource,
 			state: m.state,
 			note: m.note,
+			sessionFile: this.writtenSession(m),
 			// A removed member's list stays in the record but out of team_list.
 			tasks: m.state === "removed" ? undefined : taskLists.get(m.name)?.summary,
 			workspace:

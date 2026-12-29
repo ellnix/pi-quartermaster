@@ -184,6 +184,12 @@ export interface MemberStatus {
 	 * `draw` (the spec's matcher). Absent when no model resolved.
 	 */
 	modelSource?: ModelSource;
+	/**
+	 * The member's pi session file, once its first turn has written it. A path
+	 * because members' sessions are in the team record, where `pi` does not
+	 * look up ids.
+	 */
+	sessionFile?: string;
 	/** Where the member works, when it is isolated or attached; absent = the user's tree. */
 	workspace?: { mode: "per-member" | "attach"; path: string; branch?: string; attachedTo?: string };
 	/** Set on members added mid-flight (add_member). */

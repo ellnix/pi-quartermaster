@@ -8,7 +8,6 @@
  * checked against the source as it was at the point taken.
  */
 
-import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -18,7 +17,7 @@ import { journalFile, memberSessionsDir, recordDir } from "../src/config/paths.t
 import { readJournal, replay } from "../src/fleet/journal.ts";
 import { readReports } from "../src/fleet/record.ts";
 import { createHost, sleep, until, writeAgentFile, type Responder } from "./fixtures/revive-host.ts";
-import { GIT_ENV, setEnv, tempDir } from "./helpers.ts";
+import { GIT_ENV, git, setEnv, tempDir } from "./helpers.ts";
 
 const ok = (label: string, cond: boolean) => expect.soft(cond, label).toBe(true);
 
@@ -64,7 +63,6 @@ describe("copies of a team from an earlier point", () => {
 	it("copies from an earlier point and from a fork, leaves the source as it was, and keeps dead teams copyable", async () => {
 		const agentDir = path.join(root, "agent");
 		const repo = path.join(root, "repo");
-		const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, ...GIT_ENV } }).trim();
 
 		fs.mkdirSync(repo);
 		git(repo, "init", "-q", "-b", "main");

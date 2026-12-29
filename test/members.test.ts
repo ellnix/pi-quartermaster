@@ -12,11 +12,17 @@ import { DEFAULT_WORKTREES } from "../src/config/worktrees.ts";
 import { Fleet } from "../src/fleet/fleet.ts";
 import { crewmanTools } from "../src/fleet/crewman.ts";
 import { appendAsk, readChannelLog, readComposition, readReports, pendingAsks, askResolution } from "../src/fleet/record.ts";
-import { afterAll, describe, expect, it } from "vitest";
-import { tempDir } from "./helpers.ts";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { setEnv, tempDir } from "./helpers.ts";
 
 // One record for the whole file; each scenario below reads what the previous one left.
 const record = tempDir("qm-members-");
+const agentDir = tempDir("qm-members-agent-");
+let restoreEnv: () => void = () => {};
+
+beforeAll(() => {
+	restoreEnv = setEnv({ PI_CODING_AGENT_DIR: agentDir });
+});
 
 describe("dynamic membership on a live team", () => {
 	it("adds, refuses, removes, closes and re-opens members and channels, in one sequence", async () => {
@@ -1424,6 +1430,8 @@ describe("dynamic membership on a live team", () => {
 	});
 
 	afterAll(() => {
+		restoreEnv();
 		fs.rmSync(record, { recursive: true, force: true });
+		fs.rmSync(agentDir, { recursive: true, force: true });
 	});
 });

@@ -9,14 +9,13 @@
  * left, so the whole is one sequence in one fixture.
  */
 
-import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_WORKTREES, type WorktreeConfig } from "../src/config/worktrees.ts";
 import { Fleet } from "../src/fleet/fleet.ts";
 import { WorktreeManager, worktreesReport } from "../src/fleet/worktrees.ts";
-import { GIT_ENV, setEnv, tempDir } from "./helpers.ts";
+import { GIT_ENV, git as sh, setEnv, tempDir } from "./helpers.ts";
 
 const ok = (label: string, cond: boolean) => expect.soft(cond, label).toBe(true);
 
@@ -35,7 +34,6 @@ afterAll(() => {
 	fs.rmSync(root, { recursive: true, force: true });
 });
 
-const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, ...GIT_ENV } }).trim();
 
 function makeRepo(name: string): string {
 	const repo = path.join(root, name);

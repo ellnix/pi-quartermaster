@@ -14,7 +14,7 @@ import { evidenceMean, evidenceSample, loadEvidence, recordOutcome, shiftProblem
 import { appendRating, appendRevision, currentRatings, findRating, ratingsFile } from "../src/matching/ratings.ts";
 import { costPenalty } from "../src/matching/matcher.ts";
 import { bandRange, outcomeBand, ratingProblem } from "../src/matching/rating.ts";
-import { GIT_ENV, seedMathRandom, setEnv, tempDir } from "./helpers.ts";
+import { seedMathRandom, setEnv, tempDir } from "./helpers.ts";
 
 const DRAWS = 20000;
 const k = DEFAULT_MATCHING.priorStrength;
@@ -31,7 +31,7 @@ let seed: { mockRestore: () => void } | undefined;
 
 beforeAll(() => {
 	agentDir = tempDir("qm-math-agent-");
-	restoreEnv = setEnv({ ...GIT_ENV, PI_CODING_AGENT_DIR: agentDir });
+	restoreEnv = setEnv({ PI_CODING_AGENT_DIR: agentDir });
 });
 
 beforeEach(() => {
@@ -116,7 +116,7 @@ describe("sampling", () => {
 
 describe("cost penalty", () => {
 	// suitability -= lambda * (1 - costScore), before the softmax. The odds
-	// identities hold the form, not the plumbing: smoke-matcher proves drawForSpec
+	// identities hold the form, not the plumbing: matcher.test.ts proves drawForSpec
 	// applies the penalty and that the cancellation survives the real softmax.
 	it("is 0 for the cheapest, lambda for the costliest, and linear between", () => {
 		near("cost penalty at cost 1 (cheapest) is 0", costPenalty(1, lambda), 0, 0.0000001);

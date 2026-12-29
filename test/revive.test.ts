@@ -9,7 +9,7 @@
  * left on disk.
  */
 
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -18,10 +18,13 @@ import { journalFile, memberSessionsDir } from "../src/config/paths.ts";
 import { readJournal, replay } from "../src/fleet/journal.ts";
 import { pendingAsks } from "../src/fleet/record.ts";
 import { createHost, sleep, until, writeAgentFile } from "./fixtures/revive-host.ts";
-import { GIT_ENV, setEnv, tempDir } from "./helpers.ts";
+import { GIT_ENV, git, setEnv, tempDir } from "./helpers.ts";
 
 const ok = (label: string, cond: boolean) => expect.soft(cond, label).toBe(true);
 const CHILD = new URL("./fixtures/revive-convene.ts", import.meta.url).pathname;
+
+/** Every convening child this file starts; afterAll kills any still alive, so a failed step cannot leave vitest waiting on one. */
+const children: ChildProcess[] = [];
 
 let root = "";
 let restoreEnv: () => void = () => {};
@@ -39,6 +42,7 @@ afterAll(() => {
 	delete (globalThis as any).qmFauxProviders;
 	(globalThis as any)[Symbol.for("pi-quartermaster.fleets")]?.clear();
 	restoreEnv();
+	for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
 	fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -48,12 +52,12 @@ describe("revive after quit", () => {
 		const repo = path.join(root, "repo");
 		fs.mkdirSync(path.join(root, "tmp"), { recursive: true });
 
-		const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, ...GIT_ENV } }).trim();
 		/** Run a convening child until its team is mid-run; returns how to kill it. */
 		async function convene() {
 			const ready = path.join(root, "ready.json");
 			fs.rmSync(ready, { force: true });
 			const child = spawn(process.execPath, ["--import", "tsx", CHILD, root], { stdio: ["ignore", "inherit", "inherit"] });
+			children.push(child);
 			const exited = new Promise((r) => child.on("exit", r));
 			await until("the convening process", () => fs.existsSync(ready) || child.exitCode !== null);
 			const info = JSON.parse(fs.readFileSync(ready, "utf8")) as { sessionFile: string; teamId: string; record: string };

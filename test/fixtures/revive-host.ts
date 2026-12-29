@@ -37,13 +37,13 @@ const never = new Promise<never>(() => {});
 
 export type Phase = "convene" | "check";
 
+export type Responder = (context: any) => any;
+
 /**
  * Install the faux providers and build a host for one process. `phase` is
  * "convene" in the child (its writer makes unstaged work, then hangs) and
  * "check" in the suite (kids just answer "done").
  */
-export type Responder = (context: any) => any;
-
 export function createHost(agentDir: string, repo: string, phase: Phase, responder?: (seen: string[]) => Responder) {
 	// `faux-gone` exists only while the team is convened: a model that has since
 	// become unavailable.

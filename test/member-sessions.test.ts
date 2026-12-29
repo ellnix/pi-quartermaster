@@ -8,7 +8,6 @@
  * the fleet wrote as it went.
  */
 
-import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -19,7 +18,7 @@ import { memberSessionsDir } from "../src/config/paths.ts";
 import { Fleet } from "../src/fleet/fleet.ts";
 import { readJournal, replay } from "../src/fleet/journal.ts";
 import { openMemberSession } from "../src/fleet/member-session.ts";
-import { GIT_ENV, setEnv, tempDir } from "./helpers.ts";
+import { GIT_ENV, git, setEnv, tempDir } from "./helpers.ts";
 
 const ok = (label: string, cond: boolean) => expect.soft(cond, label).toBe(true);
 
@@ -57,7 +56,6 @@ describe("member sessions in a real worktree", () => {
 
 		const repo = path.join(root, "repo");
 		fs.mkdirSync(repo);
-		const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, ...GIT_ENV } }).trim();
 		git(repo, "init", "-q", "-b", "main");
 		git(repo, "config", "user.email", "t@example.com");
 		git(repo, "config", "user.name", "T");

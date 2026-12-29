@@ -205,7 +205,7 @@ export class WakeWatcher {
 	/**
 	 * Drain once, ignoring what the event stream did or did not deliver.
 	 *
-	 * The interval backstop calls this; smoke-wake calls it directly to assert
+	 * The interval backstop calls this; test/wake.test.ts calls it directly to assert
 	 * that a sweep with nothing new is a no-op. Offset-guarded, so repeated
 	 * sweeps cannot duplicate a notice.
 	 */

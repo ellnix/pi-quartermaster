@@ -69,7 +69,7 @@ function ackText(ack: Ack): { content: { type: "text"; text: string }[]; details
 	return text(body);
 }
 
-/** The team_list rendering. Exported so the smoke scripts can assert on it. */
+/** The team_list rendering. Exported so the test suites can assert on it. */
 export function teamText(status: TeamStatus): { content: { type: "text"; text: string }[]; details: unknown } {
 	const lines: string[] = [];
 	if (!status.convened) {
@@ -157,7 +157,7 @@ export function teamText(status: TeamStatus): { content: { type: "text"; text: s
  * #63 — the teamwork skill names `sleep` as an anti-pattern, but a skill can go
  * unread; the convene result cannot. Policy-aware, so a quartermaster whose
  * wakes are switched off is not told to wait for a wake that never comes.
- * Exported so the smoke scripts can assert on it.
+ * Exported so the test suites can assert on it.
  */
 export function waitingNote(policy: WakePolicy | null): string {
 	if (!policy) return "";
@@ -188,7 +188,7 @@ const statusLabel = (status: TaskStatus): string => (status === "in_progress" ? 
  * The get_member_tasks rendering: every member of the current team, or the
  * one asked for. Ages, not raw timestamps: the question is how long a task
  * is taking, and how long ago the member last touched its list. Exported
- * so the smoke scripts can assert on it.
+ * so the test suites can assert on it.
  */
 export function tasksText(result: MemberTasksResult): { content: { type: "text"; text: string }[]; details: unknown } {
 	if (!result.ok) {

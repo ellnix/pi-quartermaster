@@ -142,20 +142,9 @@ node skills/team-strategy-assessment/scripts/list_team_schemas.cjs
 ## Development
 
 ```sh
-npm run check                  # tsc --noEmit (strict)
+npm run check                  # tsc --noEmit (strict) over src and test
+npm test                       # vitest run: every suite under test/, no model calls
 pi -e .                        # load the package locally: extension + skills
-npx tsx scripts/smoke-config.ts [cwd]     # config discovery check
-npx tsx scripts/smoke-tools.ts            # tool surface check (explicit model field)
-npx tsx scripts/smoke-members.ts          # dynamic membership + model choice check
-npx tsx scripts/smoke-tasks.ts            # crewman task lists + get_member_tasks check
-npx tsx scripts/smoke-schemas.ts          # team schema listing + frontmatter check
-npx tsx scripts/smoke-matcher.ts          # draw distribution check
-npx tsx scripts/smoke-wake.ts             # wake digest + debounce check
-npx tsx scripts/smoke-ratings.ts          # rating ids + revise_rating check
-npx tsx scripts/smoke-draw.ts             # draw_tasks sampling check
-npx tsx scripts/smoke-steering.ts          # real-session steering delivery check (faux provider)
-npx tsx scripts/smoke-view.ts              # team view read model check (faux provider)
-npx tsx scripts/smoke-strip.ts             # member strip and view check, both TUI modes (faux provider)
 node scripts/refresh-scores.cjs            # prior suggestions
 ```
 

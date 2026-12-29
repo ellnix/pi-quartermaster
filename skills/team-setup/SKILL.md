@@ -13,9 +13,10 @@ The user's answers, not defaults, decide the team.
 
 ## Steps
 
-1. **Discover the current state.** Run the configuration smoke check
-   from the package root (`npx tsx scripts/smoke-config.ts`) and read
-   what exists. Missing everything is normal on first run.
+1. **Discover the current state.** Read the team configuration that
+   exists: `.pi/team/` in the project and `team/` under the agent dir
+   (`~/.pi/agent/team/` by default). Missing everything is normal on
+   first run.
 2. **Interview the user.** Ask, in one pass:
    - Which providers and models they can actually reach (their keys and
      plans, not the catalog's list).
@@ -146,9 +147,9 @@ The user's answers, not defaults, decide the team.
    member strip from an empty prompt).
    The defaults are conservative; only loosen them on the user's
    explicit instruction.
-7. **Validate.** Re-run the smoke check. Every warning is a real defect
-   or a real decision to record. Then verify with `team_list` in a live
-   session: it should report the configured counts.
+7. **Validate.** Run `/reload`, then `team_list` in a live session: it
+   reports the configured counts and every configuration warning. Each
+   warning is a real defect or a real decision to record.
 
 Never invent access the user did not confirm. A spec that draws models
 the user cannot reach fails at convening with a clear error — the

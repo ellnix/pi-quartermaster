@@ -1,6 +1,15 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+- Tests run on vitest (#80). The standalone smoke scripts under `scripts/`
+  are suites under `test/`, and `npm test` runs them; `npm run check`
+  type-checks `src` and `test`. Every assertion survives, and each suite
+  keeps its own temp dirs and agent dir and restores what it changed. No
+  test calls a model.
+### Added
+- A GitHub Actions workflow runs `npm ci`, `npm run check` and `npm test`
+  on Node 22.19 for every pull request and push to `main` (#80).
 
 ## [0.7.0]
 ### Added

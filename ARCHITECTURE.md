@@ -86,6 +86,8 @@ pi-quartermaster/
 ├── schemas/            # shipped team shapes (best practices, not defaults)
 ├── scripts/
 │   └── refresh-scores.cjs   # pull leaderboards → models.yaml suggestions
+├── test/               # vitest suites (npm test); helpers.ts, fixtures/ drivers
+├── vitest.config.ts
 └── package.json        # pi manifest: { "extensions": [...], "skills": [...] }
 ```
 
@@ -456,7 +458,7 @@ anthropic/claude-opus-4-8:
   is delivered at the run's next model call. A steer the fleet holds while
   the run is prepared is injected at `agent_start`, so it is in the run's
   first model request — verified against a real session on the faux
-  provider in `scripts/smoke-steering.ts`. The loop drains queued steers
+  provider in `test/steering.test.ts`. The loop drains queued steers
   one per model call, in order. An idle child's steer starts
   a run, so steering never races a plain prompt into the SDK's "already
   processing" refusal; a delivery refused in the settle window is queued

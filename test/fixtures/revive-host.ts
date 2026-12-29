@@ -42,7 +42,9 @@ export type Phase = "convene" | "check";
  * "convene" in the child (its writer makes unstaged work, then hangs) and
  * "check" in the suite (kids just answer "done").
  */
-export function createHost(agentDir: string, repo: string, phase: Phase) {
+export type Responder = (context: any) => any;
+
+export function createHost(agentDir: string, repo: string, phase: Phase, responder?: (seen: string[]) => Responder) {
 	// `faux-gone` exists only while the team is convened: a model that has since
 	// become unavailable.
 	const parent = createFauxCore({ provider: "faux-parent" });
@@ -63,7 +65,8 @@ export function createHost(agentDir: string, repo: string, phase: Phase) {
 	/** What each member's model was shown, by the task or message that names it. */
 	const seen: string[] = [];
 	const state = { writerSteps: 0 };
-	kids.setResponses(
+	if (responder) kids.setResponses(Array.from({ length: 50 }, () => responder(seen)));
+	else kids.setResponses(
 		Array.from({ length: 50 }, () => async (context: { messages: Array<{ role: string; content: unknown }> }) => {
 			const all = context.messages.map((m) => textOf(m.content)).join("\n");
 			seen.push(all);

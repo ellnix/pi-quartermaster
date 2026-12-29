@@ -243,6 +243,13 @@ try {
 	// Opened while its worktree is still being set up.
 	const carol = fleet.members.get("carol-with-a-long-name");
 	const { session } = carol;
+	// Counted, as the view's regular look would hide a missing subscription.
+	let watchers = 0;
+	const subscribe = session.subscribe.bind(session);
+	session.subscribe = (listener: any) => {
+		watchers += 1;
+		return subscribe(listener);
+	};
 	Object.assign(carol, { session: undefined, state: "convening" });
 	await press(DOWN, UP, ENTER);
 	await until("the member being convened", () => inView() && shows("convening"));
@@ -250,7 +257,7 @@ try {
 	await until("its session", () => shows("unstarted"));
 	fleet.message("carol-with-a-long-name", "HELLO-CAROL", false);
 	await until("its conversation", () => shows("HELLO-CAROL") && shows("fine"));
-	ok("a member opened before it has a session goes live with it", true);
+	ok("a member opened before it has a session goes live with it", watchers === 1);
 	await press(ESC, ESC);
 
 	{

@@ -38,6 +38,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { loadAuthority } from "../src/config/authority.ts";
+import { Transcript } from "../src/ui/transcript.ts";
 
 const checks: Array<[string, boolean]> = [];
 const ok = (label: string, cond: boolean) => checks.push([label, cond]);
@@ -239,6 +240,40 @@ try {
 	ok("Esc closes the view, back to the strip", !inView() && selected());
 	await press(ESC);
 
+	// Opened while its worktree is still being set up.
+	const carol = fleet.members.get("carol-with-a-long-name");
+	const { session } = carol;
+	Object.assign(carol, { session: undefined, state: "convening" });
+	await press(DOWN, UP, ENTER);
+	await until("the member being convened", () => inView() && shows("convening"));
+	Object.assign(carol, { session, state: "unstarted" });
+	await until("its session", () => shows("unstarted"));
+	fleet.message("carol-with-a-long-name", "HELLO-CAROL", false);
+	await until("its conversation", () => shows("HELLO-CAROL") && shows("fine"));
+	ok("a member opened before it has a session goes live with it", true);
+	await press(ESC, ESC);
+
+	{
+		// A server that numbers its calls afresh every turn, and one that gives two calls no id.
+		const read = (id: string, file: string) => fauxToolCall("read", { path: file }, { id });
+		const result = (toolCallId: string, text: string) => ({ role: "toolResult", toolCallId, toolName: "read", content: [{ type: "text", text }], isError: true, timestamp: 1 });
+		const messages: any[] = [
+			fauxAssistantMessage([read("call_0", "FIRST.txt")]), result("call_0", "one"),
+			fauxAssistantMessage([read("call_0", "SECOND.txt")]), result("call_0", "two"),
+			fauxAssistantMessage([read("", "THIRD.txt"), read("", "FOURTH.txt")]), result("", "three"), result("", "four"),
+		];
+		const transcript = new Transcript((globalThis as any).qmTui, repo);
+		const drawn = () => (transcript.render(80).map(stripTerminalSequences).join("\n").match(/[A-Z]+\.txt|one|two|three|four/g) ?? []).join();
+		const all = "FIRST.txt,one,SECOND.txt,two,THIRD.txt,three,FOURTH.txt,four";
+		for (let n = 1; n <= messages.length; n++) {
+			if (messages[n - 1].role === "assistant") transcript.show({ messages: messages.slice(0, n - 1), streaming: messages[n - 1], live: true });
+			transcript.show({ messages: messages.slice(0, n), live: true });
+		}
+		ok("calls that share an id stay apart", drawn() === all);
+		transcript.show({ messages: messages.slice(2), live: true });
+		ok("also when what came before is compacted away", drawn() === all.slice("FIRST.txt,one,".length));
+	}
+
 	resize(30, 24);
 	await press(DOWN, UP);
 	ok("a narrow strip moves to the selected member", fits() && strip()!.includes("‹") && strip()!.includes("carol"));
@@ -262,6 +297,31 @@ try {
 	await press(DOWN, ENTER);
 	await until("a dead member", inView);
 	ok("and its members can still be read", shows("dead (was idle)") && shows("fine"));
+	await press(ESC, ESC);
+	const journal = path.join(record, "journal.jsonl");
+	fs.renameSync(journal, `${journal}.away`);
+	fs.writeFileSync(journal, "");
+	await until("the strip of an unreadable team to go", () => strip() === undefined);
+	fs.renameSync(`${journal}.away`, journal);
+	await until("the strip to come back", () => strip()?.startsWith(" team (dead)") === true);
+	ok("a team that could not be read for a moment comes back", true);
+	// The transcripts are gone: said so, and the mail is still there.
+	fs.renameSync(path.join(record, "sessions"), path.join(record, "away"));
+	await press(DOWN, ENTER);
+	await until("the problem", () => shows("ENOENT"));
+	await press(TAB);
+	ok("a transcript that is gone hides no mail", shows("report r1 (partial)") && !shows("ENOENT"));
+	await sleep(1100);
+	await press("\x1b[Z");
+	ok("and is not forgotten", shows("ENOENT"));
+	fs.renameSync(path.join(record, "away"), path.join(record, "sessions"));
+	script.push(fauxAssistantMessage([fauxToolCall("revive_team", { teamId: path.basename(record) })]));
+	await runtime.session.prompt("revive it");
+	await until("the revived member", () => shows("○ alice  idle") && shows("fine"));
+	const [revived] = fleets();
+	revived.message("alice", "WELCOME-BACK", false);
+	await until("the revived conversation", () => shows("WELCOME-BACK"));
+	ok("a view open on a dead team goes live when it is revived", true);
 	await press(ESC, ESC);
 	script.push(fauxAssistantMessage([fauxToolCall("dissolve_team", { teamId: path.basename(record) })]));
 	await press(..."end", ENTER);

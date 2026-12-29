@@ -113,7 +113,9 @@ The member's view has three tabs: its conversation, live; what it and the
 quartermaster wrote to each other, permission asks included; and its
 mailboxes, the latest to get a message first. It is read-only and adds
 nothing to anyone's context. If another extension wants `↓`, choose another
-key in `authority.jsonc`: `"view": { "key": "alt+t" }`.
+key in `authority.jsonc`: `"view": { "key": "alt+t" }`. With an editor
+installed by another extension, the key works only if that editor extends
+pi's `CustomEditor`.
 
 ## Team schemas
 

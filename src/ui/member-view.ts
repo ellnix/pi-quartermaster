@@ -9,7 +9,7 @@
 
 import { getMarkdownTheme, type ExtensionUIContext, type KeybindingsManager, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, matchesKey, Spacer, Text, truncateToWidth, type Component, type Focusable, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { conversation, correspondence, mailboxes, viewTeam, watchConversation, type MemberView, type TeamView } from "../fleet/view.ts";
+import { conversation, correspondence, journalLength, mailboxes, viewTeam, watchConversation, type MemberView, type TeamView } from "../fleet/view.ts";
 import type { ChannelEntry } from "../fleet/record.ts";
 import { Transcript } from "./transcript.ts";
 
@@ -64,7 +64,10 @@ class MemberScreen implements Component, Focusable {
 	private mailShown = "";
 	/** The conversation has changed since it was drawn. */
 	private stale = true;
-	private problem?: string;
+	/** What could not be read, each until its own next success. */
+	private problems: { team?: string; conversation?: string; mail?: string } = {};
+	/** Of a team that does not run here, the journal's length when last read. */
+	private length?: number;
 	private unwatch?: () => void;
 	private timer: ReturnType<typeof setInterval>;
 	private hasFocus = false;
@@ -80,11 +83,7 @@ class MemberScreen implements Component, Focusable {
 		private closed: () => void,
 	) {
 		this.transcript = new Transcript(tui, this.self?.cwd ?? cwd);
-		this.unwatch = watchConversation(team, member, (event) => {
-			this.transcript.note(event);
-			this.stale = true;
-			tui.requestRender();
-		});
+		this.watch();
 		this.timer = setInterval(() => this.look(), LOOK_MS);
 		this.timer.unref();
 	}
@@ -109,11 +108,26 @@ class MemberScreen implements Component, Focusable {
 		this.closed();
 	}
 
+	/** Follow its session, once it has one: a member being convened, or of a dead team, has none yet. */
+	private watch(): void {
+		this.unwatch ??= watchConversation(this.team, this.member, (event) => {
+			this.transcript.note(event);
+			this.stale = true;
+			this.tui.requestRender();
+		});
+	}
+
 	private look(): void {
-		// Nothing changes any more in a team that does not run.
-		if (this.team.life !== "running") return;
+		// Nothing changes any more once a team is dissolved; a dead one may be revived.
+		if (this.team.life === "dissolved") return;
 		const before = JSON.stringify([this.team.life, this.self]);
-		this.attempt(() => (this.team = viewTeam(this.team.recordPath)));
+		this.attempt("team", () => {
+			const length = journalLength(this.team.recordPath);
+			if (length !== undefined && length === this.length) return;
+			this.team = viewTeam(this.team.recordPath);
+			this.length = length;
+		});
+		this.watch();
 		const changed = JSON.stringify([this.team.life, this.self]) !== before;
 		// Its session may have closed, which leaves the file.
 		if (changed) this.stale = true;
@@ -121,19 +135,19 @@ class MemberScreen implements Component, Focusable {
 	}
 
 	/** A file that is gone or unreadable is said so, not thrown into pi's render. */
-	private attempt(read: () => void): void {
+	private attempt(what: keyof MemberScreen["problems"], read: () => void): void {
 		try {
 			read();
-			this.problem = undefined;
+			this.problems[what] = undefined;
 		} catch (err) {
-			this.problem = plain(String(err));
+			this.problems[what] = plain(String(err));
 		}
 	}
 
 	/** Read the open mail tab; false when it is as it was. */
 	private readMail(): boolean {
 		let changed = false;
-		this.attempt(() => {
+		this.attempt("mail", () => {
 			const letters = this.tab === 1 ? correspondence(this.team, this.member) : [];
 			const boxes = this.tab === 2 ? mailboxes(this.team, this.member) : [];
 			const now = JSON.stringify([this.tab, letters, boxes]);
@@ -215,15 +229,18 @@ class MemberScreen implements Component, Focusable {
 
 	render(width: number): string[] {
 		const { theme } = this;
-		if (this.stale && this.tab === 0) {
-			this.stale = false;
-			this.attempt(() => {
-				// Its state changes with its conversation.
-				if (this.team.life === "running") this.team = viewTeam(this.team.recordPath);
+		const what = this.tab === 0 ? "conversation" : "mail";
+		let text: readonly string[] = [];
+		if (this.stale && what === "conversation") {
+			// Its state changes with its conversation.
+			if (this.team.life === "running") this.attempt("team", () => (this.team = viewTeam(this.team.recordPath)));
+			this.attempt(what, () => {
 				this.transcript.show(conversation(this.team, this.member));
+				this.stale = false;
 			});
 		}
-		const text = this.problem ? [theme.fg("error", ` ${this.problem}`)] : (this.tab === 0 ? this.transcript : this.mail).render(width);
+		if (!this.problems[what]) this.attempt(what, () => (text = (what === "mail" ? this.mail : this.transcript).render(width)));
+		if (this.problems[what]) text = [theme.fg("error", ` ${this.problems[what]}`)];
 		this.page = Math.max(1, this.tui.terminal.rows - 4);
 		const room = Math.max(0, text.length - this.page);
 		if (this.follow || this.top > room) this.top = room;
@@ -232,7 +249,7 @@ class MemberScreen implements Component, Focusable {
 		const body = text.slice(top, top + this.page);
 
 		const me = this.self;
-		const state = me ? [me.was ? `${me.state} (was ${me.was})` : me.state, me.model, me.note && plain(me.note).replace(/\s+/g, " ")].filter(Boolean).join(" · ") : "";
+		const state = this.problems.team ?? (me ? [me.was ? `${me.state} (was ${me.was})` : me.state, me.model, me.note && plain(me.note).replace(/\s+/g, " ")].filter(Boolean).join(" · ") : "");
 		const tabs = TABS.map((name, i) => (i === this.tab ? theme.inverse(` ${name} `) : theme.fg("muted", ` ${name} `))).join(" ");
 		const below = room - top;
 		return [

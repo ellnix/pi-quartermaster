@@ -18,7 +18,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { memberSessionsDir } from "../config/paths.ts";
+import { journalFile, memberSessionsDir } from "../config/paths.ts";
 import type { MemberStatus } from "../engine.ts";
 import type { ReportEntry } from "./crewman.ts";
 import { Fleet } from "./fleet.ts";
@@ -90,6 +90,15 @@ export function viewTeam(recordPath: string): TeamView {
 			closed: closed || life === "dissolved",
 		})),
 	};
+}
+
+/**
+ * How long the journal is of a team that does not run here: until that
+ * changes, `viewTeam` has nothing new. Undefined for one that does, which is
+ * cheap to look at. Throws as `viewTeam` does.
+ */
+export function journalLength(recordPath: string): number | undefined {
+	return fleetOf(recordPath) ? undefined : fs.statSync(journalFile(recordPath)).size;
 }
 
 export type Letter =

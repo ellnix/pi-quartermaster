@@ -33,7 +33,11 @@ export class Transcript extends Container {
 	/** What is drawn: each message with its components. */
 	private drawn: Array<{ message: AgentMessage; parts: Component[] }> = [];
 	private streaming?: { message: AssistantMessageComponent; parts: Component[] };
-	private tools = new Map<string, ToolExecutionComponent>();
+	/**
+	 * Calls without a result yet, by id, in order. Some servers give the same id
+	 * to a call of every turn, or to all: an answered call is never found again.
+	 */
+	private open = new Map<string, ToolExecutionComponent[]>();
 	/** Output of tools still running, by call. */
 	private partial = new Map<string, ToolResult>();
 	private renderers: Record<string, ToolRenderers>;
@@ -72,6 +76,7 @@ export class Transcript extends Container {
 		let same = 0;
 		while (same < this.drawn.length && this.drawn[same].message === messages[same]) same += 1;
 		// A compaction or an edit of the context rewrites what came before.
+		if (same < this.drawn.length) this.open.clear();
 		this.drawn.length = same;
 		const live = streaming?.role === "assistant" ? streaming : undefined;
 		for (const message of messages.slice(same)) this.drawn.push({ message, parts: this.parts(message) });
@@ -82,7 +87,7 @@ export class Transcript extends Container {
 		} else {
 			this.streaming = undefined;
 		}
-		for (const [id, result] of this.partial) this.tools.get(id)?.updateResult(result, true);
+		for (const [id, result] of this.partial) this.open.get(id)?.[0]?.updateResult(result, true);
 		this.children = [...this.drawn.flatMap((d) => d.parts), ...(this.streaming?.parts ?? [])];
 	}
 
@@ -91,6 +96,8 @@ export class Transcript extends Container {
 		const spaced = (component: Component) => [new Spacer(1), this.expand(component)];
 		switch (message.role) {
 			case "user": {
+				// Whatever was still open was cut off before this.
+				this.open.clear();
 				const text = typeof message.content === "string" ? message.content : message.content.map((c) => (c.type === "text" ? c.text : "[image]")).join("\n");
 				return spaced(new UserMessageComponent(text, theme));
 			}
@@ -101,10 +108,11 @@ export class Transcript extends Container {
 					call.setArgsComplete();
 					if (failed) call.updateResult({ content: [{ type: "text", text: message.errorMessage ?? message.stopReason }], isError: true });
 				}
+				if (failed) this.open.clear();
 				return [new AssistantMessageComponent(message, false, theme), ...calls];
 			}
 			case "toolResult":
-				this.tools.get(message.toolCallId)?.updateResult(message);
+				this.open.get(message.toolCallId)?.shift()?.updateResult(message);
 				return [];
 			case "custom":
 				return message.display ? spaced(new CustomMessageComponent(message, undefined, theme)) : [];
@@ -123,19 +131,23 @@ export class Transcript extends Container {
 		}
 	}
 
-	/** The tool calls of a message, the same component for the same call. */
+	/** The tool calls of a message; those drawn while it was being written are drawn on. */
 	private calls(message: Extract<AgentMessage, { role: "assistant" }>): ToolExecutionComponent[] {
+		const taken = new Map<string, number>();
 		return message.content.flatMap((part) => {
 			if (part.type !== "toolCall") return [];
-			let call = this.tools.get(part.id);
-			if (call) {
-				call.updateArgs(part.arguments);
+			const nth = taken.get(part.id) ?? 0;
+			taken.set(part.id, nth + 1);
+			const open = this.open.get(part.id) ?? [];
+			this.open.set(part.id, open);
+			if (open[nth]) {
+				open[nth].updateArgs(part.arguments);
 			} else {
-				call = new ToolExecutionComponent(part.name, part.id, part.arguments, { showImages: false }, this.renderers[part.name], this.tui, this.cwd);
-				this.expand(call);
-				this.tools.set(part.id, call);
+				open[nth] = this.expand(
+					new ToolExecutionComponent(part.name, part.id, part.arguments, { showImages: false }, this.renderers[part.name], this.tui, this.cwd),
+				);
 			}
-			return [call];
+			return [open[nth]];
 		});
 	}
 

@@ -6,11 +6,8 @@
  */
 
 import { CustomEditor, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
-import * as fs from "node:fs";
 import { isKeyRelease, matchesKey, truncateToWidth, TuiAltScreen, TuiMainScreen, visibleWidth, type KeyId, type TUI } from "@earendil-works/pi-tui";
-import { journalFile } from "../config/paths.ts";
-import { runningFleets } from "../fleet/registry.ts";
-import { viewTeam, type TeamView } from "../fleet/view.ts";
+import { journalLength, viewTeam, type TeamView } from "../fleet/view.ts";
 import { mark, openMember } from "./member-view.ts";
 
 const WIDGET = "quartermaster-team";
@@ -33,7 +30,10 @@ export function stripLine(team: TeamView, selected: number, theme: Theme, width:
 	return truncateToWidth(visibleWidth(line(from) + hint) <= width ? line(from) + hint : line(from), width, "…");
 }
 
-/** The main editor, when it has the focus and is not completing something. */
+/**
+ * The main editor, when it has the focus and is not completing something. An
+ * editor of another extension counts if it extends CustomEditor, as pi asks.
+ */
 function promptOf(tui: TUI): CustomEditor | undefined {
 	if (!(tui instanceof TuiMainScreen || tui instanceof TuiAltScreen)) return undefined;
 	const focused = tui.getFocusedComponent();
@@ -63,13 +63,15 @@ export function mountStrip(ctx: ExtensionContext, key: KeyId, recordOf: () => st
 		let next: TeamView | undefined;
 		try {
 			const record = recordOf();
-			const running = record === undefined || runningFleets().some((fleet) => fleet.record === record);
-			const was = read;
-			read = running ? undefined : `${record} ${fs.statSync(journalFile(record)).size}`;
-			if (read !== undefined && read === was) return;
+			const length = record === undefined ? undefined : journalLength(record);
+			const now = length === undefined ? undefined : `${record} ${length}`;
+			if (now !== undefined && now === read) return;
+			read = undefined;
 			next = record === undefined ? undefined : viewTeam(record);
+			read = now;
 		} catch {
-			// A record that cannot be read has no strip.
+			// A record that cannot be read has no strip, until it can be.
+			read = undefined;
 		}
 		if (next?.life === "dissolved" || next?.members.length === 0) next = undefined;
 		const now = JSON.stringify(next && [next.recordPath, next.life, next.members.map((m) => [m.name, m.state])]);

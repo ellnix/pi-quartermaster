@@ -70,7 +70,7 @@ class FakeTerminal {
 	setProgramStatus() {}
 }
 const terminal = new FakeTerminal();
-const DOWN = "\x1b[B", UP = "\x1b[A", RIGHT = "\x1b[C", ENTER = "\r", ESC = "\x1b", TAB = "\t", PAGE_UP = "\x1b[5~", PAGE_DOWN = "\x1b[6~", HOME = "\x1b[H", END = "\x1b[F";
+const DOWN = "\x1b[B", UP = "\x1b[A", RIGHT = "\x1b[C", LEFT = "\x1b[D", ENTER = "\r", ESC = "\x1b", TAB = "\t", PAGE_UP = "\x1b[5~", PAGE_DOWN = "\x1b[6~", HOME = "\x1b[H", END = "\x1b[F";
 
 const write = (file: string, content: string) => {
 	fs.mkdirSync(path.dirname(path.join(agentDir, file)), { recursive: true });
@@ -159,7 +159,7 @@ const resize = (columns: number, rows: number) => {
 	Object.assign(terminal, { columns, rows });
 	terminal.resized();
 };
-const selected = () => /open · esc back/.test(strip() ?? "");
+const selected = () => /open · ↑\/esc back/.test(strip() ?? "");
 const fits = () => screen().every((line) => visibleWidth(line) <= terminal.columns);
 const fleets = (): Set<any> => (globalThis as any)[Symbol.for("pi-quartermaster.fleets")];
 const ui = () => (globalThis as any).qmUi;
@@ -196,11 +196,13 @@ try {
 	ok("typing goes to the prompt and leaves the strip", !selected() && ui().getEditorText() === "h");
 	await press("\x7f", DOWN, ESC);
 	ok("so does Esc", !selected());
+	await press(DOWN, UP);
+	ok("and Up, back to the prompt above", !selected() && ui().getEditorText() === "");
 
 	const [fleet] = fleets();
 	fleet.message("alice", "PLEASE-LOOK", false);
 	await until("the working mark", () => strip()!.includes("● alice"));
-	await press(DOWN, RIGHT, UP, ENTER);
+	await press(DOWN, RIGHT, LEFT, ENTER);
 	await until("the view", inView);
 	ok("Enter opens the selected member, full screen", /alice/.test(screen()[0]) && screen().length === terminal.rows && strip() === undefined);
 	await until("the calls", () => shows("REPORT-TEXT"));
@@ -309,7 +311,7 @@ try {
 		return subscribe(listener);
 	};
 	Object.assign(carol, { session: undefined, state: "convening" });
-	await press(DOWN, UP, ENTER);
+	await press(DOWN, LEFT, ENTER);
 	await until("the member being convened", () => inView() && shows("convening"));
 	Object.assign(carol, { session, state: "unstarted" });
 	await until("its session", () => shows("unstarted"));
@@ -340,7 +342,7 @@ try {
 	}
 
 	resize(30, 24);
-	await press(DOWN, UP);
+	await press(DOWN, LEFT);
 	ok("a narrow strip moves to the selected member", fits() && strip()!.includes("‹") && strip()!.includes("carol"));
 	await press(ESC);
 	resize(100, 24);

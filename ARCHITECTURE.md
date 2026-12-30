@@ -222,6 +222,12 @@ under the same id. A
 removed member stays in the roster as history; its channels are marked
 closed (no delivery, logs kept) and its runtime session is disposed.
 
+Members persist, so their context grows. The fleet files a `warning` report
+when one passes 65% of its window, and `compact_member` summarizes a member
+that is between runs; compacting a running one would abort it. A summary
+loses the exact wording of the first message (task, rules, mailboxes), so a
+compacted context gets it again with the member's next input.
+
 Workspaces: a member that can write is placed in its own `git worktree`
 (`quartermaster/<team>/<member>`, from the configured base), and its
 session's cwd is that path, so every tool is isolated with no change to

@@ -51,12 +51,13 @@ import {
 	type GetMemberTasksInput,
 	type MemberTasksResult,
 	type OpenMailboxInput,
-	type RemoveMemberInput,
+	type CompactMemberInput,
+	RemoveMemberInput,
 	type RateInput,
 	type ReviseRatingInput,
 	type TeamStatus,
 } from "./engine.ts";
-import { describeModel } from "./model-label.ts";
+import { describeModel, formatTokens } from "./model-label.ts";
 
 /** Set by the fleet around child session creation; see the header comment. */
 const CHILD_MARKER = "QM_CHILD";
@@ -99,6 +100,11 @@ export function teamText(status: TeamStatus): { content: { type: "text"; text: s
 			lines.push(`- ${m.name}${m.definition ? ` (${m.definition})` : ""} [${m.state === "unstarted" ? "idle (not started)" : m.state}${marker}] ${modelLabel(m)} — ${m.description}${m.note ? ` (${m.note})` : ""}`);
 			if (m.workspace) {
 				lines.push(`    ${m.workspace.mode === "attach" ? `attached to ${m.workspace.attachedTo}'s worktree` : `worktree on ${m.workspace.branch}`} at ${m.workspace.path}`);
+			}
+			if (m.context) {
+				const { tokens, window } = m.context;
+				const used = tokens === null ? "unknown until its next answer" : `${formatTokens(tokens)} of ${formatTokens(window)} (${Math.round((tokens / window) * 100)}%)`;
+				lines.push(`    context: ${used}`);
 			}
 			if (m.sessionFile) lines.push(`    session: ${m.sessionFile}`);
 			// The task list's summary: the cheapest progress reading between
@@ -699,6 +705,21 @@ export default function quartermaster(pi: ExtensionAPI): void {
 			force: Type.Optional(Type.Boolean({ description: "Interrupt a working member and deny its pending asks." })),
 		}),
 		execute: async (_id, params: RemoveMemberInput, _sig, _up, ctx) => ackText(await getEngine(ctx).removeMember(params)),
+	});
+
+	pi.registerTool({
+		name: "compact_member",
+		label: "Compact member",
+		description:
+			"Summarize an idle member's history to shrink its context (team_list shows the size). Only " +
+			"between runs: a busy member is refused, and messages sent during compaction are delivered " +
+			"after it. The member's own model writes the summary, which costs one large call, so compact " +
+			"a member that has more work ahead. Its brief is sent again, word for word, with its next message.",
+		parameters: Type.Object({
+			member: Type.String({ description: "Team member name (from team_list)." }),
+			instructions: Type.Optional(Type.String({ description: "What the summary must keep, e.g. open findings or decisions." })),
+		}),
+		execute: async (_id, params: CompactMemberInput, _sig, _up, ctx) => ackText(await getEngine(ctx).compactMember(params)),
 	});
 
 	pi.registerTool({

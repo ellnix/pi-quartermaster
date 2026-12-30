@@ -15,6 +15,7 @@ import type {
 	ConveneInput,
 	GetMemberTasksInput,
 	MemberTasksResult,
+	CompactMemberInput,
 	RemoveMemberInput,
 	MessageInput,
 	PendingAsk,
@@ -274,6 +275,12 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			const fleet = attached();
 			if (!fleet) return { ok: false, message: noTeam("no convened team (or it was dissolved) — nothing to remove members from") };
 			return fleet.removeMember(input);
+		},
+
+		compactMember: async (input: CompactMemberInput): Promise<Ack> => {
+			const fleet = attached();
+			if (!fleet) return { ok: false, message: noTeam("no convened team (or it was dissolved) — nothing to compact") };
+			return fleet.compactMember(input);
 		},
 
 		openMailbox: async (input: OpenMailboxInput): Promise<Ack> => {

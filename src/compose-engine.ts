@@ -28,6 +28,7 @@ export function composeEngine(parts: Partial<QuartermasterEngine>): Quartermaste
 		revive: parts.revive ?? ((teamId) => fallback.revive(teamId)),
 		addMember: parts.addMember ?? ((input) => fallback.addMember(input)),
 		removeMember: parts.removeMember ?? ((input) => fallback.removeMember(input)),
+		compactMember: parts.compactMember ?? ((input) => fallback.compactMember(input)),
 		worktrees: parts.worktrees ?? ((input) => fallback.worktrees(input)),
 		openMailbox: parts.openMailbox ?? ((input) => fallback.openMailbox(input)),
 		closeMailbox: parts.closeMailbox ?? ((input) => fallback.closeMailbox(input)),

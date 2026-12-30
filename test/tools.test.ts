@@ -51,6 +51,13 @@ describe("registered surface", () => {
 			.toBe(true);
 	});
 
+	it("runs the tools that change a team one at a time, and only those", () => {
+		const sequential = [...tools.values()].filter((tool) => tool.executionMode === "sequential").map((tool) => tool.name);
+		expect(sequential.sort()).toEqual(
+			["add_member", "close_mailbox", "compact_member", "convene_team", "dissolve_team", "open_mailbox", "remove_member", "revive_team", "worktrees"],
+		);
+	});
+
 	it("describes the member tools and the task summary", () => {
 		expect.soft(tools.get("get_member_tasks")?.parameters?.properties?.member?.type, "get_member_tasks takes an optional member").toBe("string");
 		expect

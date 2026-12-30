@@ -422,6 +422,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "convene_team",
+		executionMode: "sequential",
 		label: "Convene team",
 		description:
 			"Convene a team of persistent sub-agents. Each member runs as a child session " +
@@ -663,6 +664,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "add_member",
+		executionMode: "sequential",
 		label: "Add member",
 		description:
 			"Add a member to the live team: one draw now under the agent's spec — " +
@@ -693,6 +695,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "remove_member",
+		executionMode: "sequential",
 		label: "Remove member",
 		description:
 			"Remove a member from the live team. Refuses while the member is working or has pending " +
@@ -709,6 +712,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "compact_member",
+		executionMode: "sequential",
 		label: "Compact member",
 		description:
 			"Summarize an idle member's history to shrink its context (team_list shows the size). Only " +
@@ -724,6 +728,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "worktrees",
+		executionMode: "sequential",
 		label: "Worktrees",
 		description:
 			"List the git worktrees quartermaster created for this repository (team, member, branch, path, " +
@@ -743,6 +748,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "open_mailbox",
+		executionMode: "sequential",
 		label: "Open mailbox",
 		description:
 			"Open a channel between two live members, from a mailbox template, on a running team. " +
@@ -760,6 +766,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "close_mailbox",
+		executionMode: "sequential",
 		label: "Close mailbox",
 		description:
 			"Close a channel on a live team, e.g. one being abused or no longer needed. It stops " +
@@ -789,6 +796,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "revive_team",
+		executionMode: "sequential",
 		label: "Revive team",
 		description:
 			"Bring back a team where team_list offers it. At the point a team reached before pi quit, the team itself " +
@@ -808,6 +816,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "dissolve_team",
+		executionMode: "sequential",
 		label: "Dissolve team",
 		description:
 			"Dissolve the team: collect final reports, dispose the child sessions. Best " +

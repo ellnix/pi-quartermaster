@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.9.1]
 ### Fixed
 - A call made in the same step as a team change could see the old team, or
   a half-removed worktree (#91). A step with a tool that writes now runs its

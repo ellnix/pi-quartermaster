@@ -98,8 +98,6 @@ interface FleetMember {
 	compacting?: boolean;
 	/** Already warned that its context is filling; cleared when it shrinks. */
 	contextWarned?: boolean;
-	/** The brief is queued in its session and has not reached its context yet. */
-	briefQueued?: boolean;
 	/**
 	 * Prompt admissions still in flight: dispatched, no preflight verdict yet.
 	 * A prompt deferred by the session's settle window has not been admitted,
@@ -1060,6 +1058,7 @@ export class Fleet {
 	private observe(member: FleetMember, session: AgentSession): void {
 		if (member.observed) return;
 		member.observed = true;
+		this.keepBrief(member, session);
 		// A session stub without events has no run lifecycle to follow; every
 		// real AgentSession does.
 		if (typeof session.subscribe === "function") {
@@ -1067,11 +1066,40 @@ export class Fleet {
 		}
 	}
 
+	/**
+	 * Compaction summarizes a member's first message, and with it its task,
+	 * rules and mailboxes. While its context lacks that message, every request
+	 * to its model carries it again, word for word, after the summary. Nothing
+	 * is queued or written, so no run can be woken by it or get it twice.
+	 */
+	private keepBrief(member: FleetMember, session: AgentSession): void {
+		const agent = session.agent;
+		if (!agent) return;
+		const inner = agent.transformContext;
+		agent.transformContext = async (input, signal) => {
+			const messages = inner ? await inner(input, signal) : input;
+			const after = messages.map((m) => m.role).lastIndexOf("compactionSummary");
+			const first = after < 0 ? undefined : member.manager?.getBranch().find((e) => e.type === "message" && e.message.role === "user");
+			if (first?.type !== "message" || first.message.role !== "user") return messages;
+			const brief = messageText(first.message.content);
+			if (messages.some((m) => m.role === "user" && messageText(m.content).includes(brief))) return messages;
+			const send = this.channelsForMember(member.name).outbound.map((c) => c.id).join(", ") || "none";
+			const content = [
+				"Your context was compacted. This is your brief as you first got it, word for word; what you have done since stands.",
+				`Mailboxes may have changed since it was written: you can now send on ${send}.`,
+				"",
+				"--- BRIEF ---",
+				brief,
+				"--- END OF BRIEF ---",
+			].join("\n");
+			return [...messages.slice(0, after + 1), { role: "user", content, timestamp: first.message.timestamp }, ...messages.slice(after + 1)];
+		};
+	}
+
 	private onSessionEvent(member: FleetMember, event: AgentSessionEvent): void {
 		if (member.state === "removed" || member.state === "dissolved") return;
 		this.followRun(member, event);
 		if (event.type === "message_end") {
-			if (event.message.role === "custom" && event.message.customType === "qm-brief") member.briefQueued = false;
 			// pi appends the message right after its listeners return.
 			queueMicrotask(() => {
 				if (member.state === "removed" || member.state === "dissolved") return;
@@ -1082,13 +1110,9 @@ export class Fleet {
 			return;
 		}
 		const toolsRan = event.type === "tool_execution_end" || event.type === "turn_end" || event.type === "agent_settled";
-		// A compaction that failed shrank nothing: no new warning, no lost brief.
-		if (event.type === "compaction_end" && event.result) {
-			member.contextWarned = false;
-			if (!member.compacting) this.briefRunningMember(member);
-		}
+		// A compaction that failed shrank nothing, so it earns no new warning.
+		if (event.type === "compaction_end" && event.result) member.contextWarned = false;
 		if (event.type === "turn_end" || event.type === "agent_settled") this.warnIfFull(member);
-		if (event.type === "agent_settled") member.briefQueued = false;
 		if (toolsRan || event.type === "agent_start" || event.type === "compaction_end") {
 			this.sample(member, { head: toolsRan });
 			this.checkpoint();
@@ -1340,7 +1364,7 @@ export class Fleet {
 	): void {
 		const session = member.session;
 		if (!session) return;
-		const text = this.withBrief(member, message.text);
+		const { text } = message;
 		// Journaled as in flight before the session can have it.
 		const flight: QueuedMessage = { ids: message.ids, text, mode: behavior };
 		(member.inFlight ??= []).push(flight);
@@ -1833,56 +1857,6 @@ export class Fleet {
 		this.dispatch(member, "delivery", next, next.mode === "steer" ? "steer" : "followUp", putBack, putBack);
 	}
 
-	/**
-	 * Compaction summarizes a member's first message, and with it its task,
-	 * rules and mailboxes. This is that brief again, word for word, or
-	 * undefined while the member's context still has it.
-	 */
-	private missingBrief(member: FleetMember): string | undefined {
-		const branch = member.manager?.getBranch?.();
-		if (!branch?.some((e) => e.type === "compaction")) return undefined;
-		const first = branch.find((e) => e.type === "message" && e.message.role === "user");
-		if (first?.type !== "message" || first.message.role !== "user") return undefined;
-		const brief = messageText(first.message.content);
-		const present = member.session!.messages.some(
-			(m) => (m.role === "user" || m.role === "custom") && messageText(m.content).includes(brief),
-		);
-		if (present) return undefined;
-		const send = this.channelsForMember(member.name).outbound.map((c) => c.id).join(", ") || "none";
-		return [
-			"Your context was compacted. This is your brief as you first got it, word for word; what you have done since stands.",
-			`Mailboxes may have changed since it was written: you can now send on ${send}.`,
-			"",
-			"--- BRIEF ---",
-			brief,
-			"--- END OF BRIEF ---",
-		].join("\n");
-	}
-
-	/** An input for a compacted member carries the brief, unless one already on its way does. */
-	private withBrief(member: FleetMember, text: string): string {
-		const brief = this.missingBrief(member);
-		if (!brief || member.briefQueued || member.inFlight?.some((m) => m.text.includes("--- BRIEF ---"))) return text;
-		return `${brief}\n\n${text}`;
-	}
-
-	/**
-	 * pi also compacts by itself inside a run. If the member carries on, or
-	 * input rendered before the compaction is still on its way, the brief
-	 * cannot wait for a next message. A run that just finished is left alone.
-	 */
-	private briefRunningMember(member: FleetMember): void {
-		const carriesOn = member.state === "working" && member.runAssistant?.stopReason !== "stop";
-		if (member.briefQueued || (!carriesOn && !member.inFlight?.length)) return;
-		const brief = this.missingBrief(member);
-		if (!brief) return;
-		// A custom message is queued at once, before the run decides it is over.
-		member.briefQueued = true;
-		member.session!
-			.sendCustomMessage({ customType: "qm-brief", content: brief, display: true }, { deliverAs: "steer" })
-			.catch(() => {});
-	}
-
 	private contextOf(member: FleetMember): { tokens: number | null; window: number } | undefined {
 		const usage = member.session?.getContextUsage?.();
 		return usage && { tokens: usage.tokens, window: usage.contextWindow };
@@ -1935,7 +1909,7 @@ export class Fleet {
 			const result = await session.compact(input.instructions?.trim() || undefined);
 			return {
 				ok: true,
-				message: `compacted ${member.name}: ${formatTokens(result.tokensBefore)} -> about ${formatTokens(result.estimatedTokensAfter ?? 0)} tokens. Its brief goes out again with its next message.`,
+				message: `compacted ${member.name}: ${formatTokens(result.tokensBefore)} -> about ${formatTokens(result.estimatedTokensAfter ?? 0)} tokens. Its brief stays in its context, word for word.`,
 			};
 		} catch (err) {
 			return refuse(err instanceof Error ? err.message : String(err));

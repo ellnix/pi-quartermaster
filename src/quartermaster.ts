@@ -714,7 +714,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 			"Summarize an idle member's history to shrink its context (team_list shows the size). Only " +
 			"between runs: a busy member is refused, and messages sent during compaction are delivered " +
 			"after it. The member's own model writes the summary, which costs one large call, so compact " +
-			"a member that has more work ahead. Its brief is sent again, word for word, with its next message.",
+			"a member that has more work ahead. It keeps its brief, word for word.",
 		parameters: Type.Object({
 			member: Type.String({ description: "Team member name (from team_list)." }),
 			instructions: Type.Optional(Type.String({ description: "What the summary must keep, e.g. open findings or decisions." })),

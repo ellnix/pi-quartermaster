@@ -5,7 +5,8 @@
 - `compact_member` summarizes an idle member's history (#88). `team_list`
   shows each member's context size, and a warning report arrives when one
   passes 65% of its window. A member whose context was compacted, by this
-  or by pi itself, gets its brief again with its next message.
+  or by pi itself, keeps its brief: its model gets it word for word with
+  every request.
 ### Added
 - Model variants (#86). A `models.yaml` entry is a bucket that may list
   `variants` (`name`, `model`, `thinking`, `cost`): interchangeable ways to

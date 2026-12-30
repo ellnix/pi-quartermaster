@@ -341,8 +341,8 @@ user's tree.
   keep going, let it run: pi compacts by itself near the limit. Use
   `compact_member` only when the member is free and has more work ahead,
   and say in `instructions` what the summary must keep. A member with no
-  work left needs no compaction. Its brief is sent again with its next
-  message, so do not re-brief it.
+  work left needs no compaction. A compacted member keeps its brief word
+  for word, so do not re-brief it.
 - **Members cite tracking numbers**: reports are `r1, r2, ...`, messages
   `m1, m2, ...`. Steer by reference — "regarding r3, do X instead" —
   rather than re-describing.

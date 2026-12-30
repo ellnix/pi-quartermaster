@@ -47,7 +47,14 @@ async function team(responses: any[], settings: object) {
 		models: core.models,
 		api: { stream: core.stream, streamSimple: core.streamSimple },
 	} as never);
-	core.setResponses(responses);
+	/** What each request to the model carried. */
+	const requests: string[] = [];
+	core.setResponses(
+		responses.map((response) => (context: unknown) => {
+			requests.push(JSON.stringify(context));
+			return response;
+		}),
+	);
 	const cwd = fs.mkdtempSync(path.join(root, "project-"));
 	const model = core.getModel();
 	const config: any = {
@@ -63,26 +70,26 @@ async function team(responses: any[], settings: object) {
 	const ctx: any = { cwd, sessionManager: parent, modelRegistry: { find: () => model, hasConfiguredAuth: () => true } };
 	const fleet: any = new Fleet(ctx, config, {} as any, {} as any);
 	await fleet.convene({ members: [{ agent: "reader", task: "THE-TASK" }] });
-	return { fleet, member: fleet.members.get("reader") };
+	return { fleet, member: fleet.members.get("reader"), requests };
 }
 
+const briefs = (request: string) => request.split("--- BRIEF ---").length - 1;
 const long = () => fauxAssistantMessage("x".repeat(48_000));
 const short = () => Array.from({ length: 8 }, () => fauxAssistantMessage("short"));
 const AUTO = { enabled: true, reserveTokens: 6000, keepRecentTokens: 1 };
 
 describe("pi compacting a member by itself", () => {
-	const heard = (member: any) => JSON.stringify(member.session.messages.filter((m: any) => m.role === "user" || m.role === "custom"));
+	const toolCall = () => fauxAssistantMessage([{ type: "text", text: "x".repeat(48_000) }, fauxToolCall("read", { path: "missing.txt" })], { stopReason: "toolUse" });
 
-	it("gives the brief to a member that carries on in the same run", async () => {
-		const call = fauxAssistantMessage([{ type: "text", text: "x".repeat(48_000) }, fauxToolCall("read", { path: "missing.txt" })], { stopReason: "toolUse" });
-		const { fleet, member } = await team([call, ...short()], AUTO);
-		await until(() => member.state === "idle" && heard(member).includes("--- BRIEF ---"));
-		expect(heard(member)).toContain("THE-TASK");
+	it("sends the brief with the next request of a run that carries on", async () => {
+		const { fleet, member, requests } = await team([toolCall(), ...short()], AUTO);
+		await until(() => member.state === "idle" && briefs(requests.at(-1)!) === 1);
+		expect(requests.at(-1)).toContain("THE-TASK");
 		await fleet.dissolve();
 	});
 
-	it("gives the brief with a message sent while it compacts", async () => {
-		const { fleet, member } = await team([long(), ...short()], AUTO);
+	it("sends it once, with a message sent while pi compacts", async () => {
+		const { fleet, member, requests } = await team([long(), ...short()], AUTO);
 		let sent = false;
 		member.session.subscribe((event: any) => {
 			if (event.type === "compaction_start" && !sent) {
@@ -90,15 +97,20 @@ describe("pi compacting a member by itself", () => {
 				fleet.message("reader", "AFTER-AUTO", true);
 			}
 		});
-		// A second compaction may summarize the steer away, so read the transcript:
-		// what the member was sent from the first compaction on.
-		const since = () => {
-			const branch = member.manager.getBranch();
-			return JSON.stringify(branch.slice(branch.findIndex((e: any) => e.type === "compaction")));
-		};
-		await until(() => member.state === "idle" && since().includes("AFTER-AUTO") && since().includes("--- BRIEF ---"));
-		expect(since()).toContain("THE-TASK");
-		expect(since().split("--- BRIEF ---")).toHaveLength(2);
+		const answered = () => requests.find((r) => r.includes("AFTER-AUTO") && briefs(r) > 0);
+		await until(() => member.state === "idle" && !!answered());
+		expect(briefs(answered()!)).toBe(1);
+		expect(answered()!.split("THE-TASK")).toHaveLength(2);
+		await fleet.dissolve();
+	});
+
+	it("leaves a failed run failed", async () => {
+		const failed = fauxAssistantMessage("x".repeat(48_000), { stopReason: "error", errorMessage: "invalid request: terminal" });
+		const { fleet, member, requests } = await team([failed, ...short()], AUTO);
+		await until(() => member.state === "error");
+		await new Promise((r) => setTimeout(r, 200));
+		expect(member.state).toBe("error");
+		expect(requests.every((r) => briefs(r) === 0)).toBe(true);
 		await fleet.dissolve();
 	});
 
@@ -112,7 +124,6 @@ describe("pi compacting a member by itself", () => {
 		const done = await team([long(), ...short()], AUTO);
 		await until(() => done.member.state === "idle");
 		expect(done.member.runs).toBe(1);
-		expect(heard(done.member)).not.toContain("--- BRIEF ---");
 		await done.fleet.dissolve();
 	});
 });
@@ -129,7 +140,12 @@ describe("a member whose context fills", () => {
 		} as never);
 		const answer = (text: string) => fauxAssistantMessage(text);
 		// How many calls a compaction makes is pi's business, so the rest are alike.
-		core.setResponses([answer("x".repeat(48_000)), answer("still full"), ...Array.from({ length: 8 }, () => answer("short"))]);
+		const requests: string[] = [];
+		const capture = (text: string) => (request: unknown) => {
+			requests.push(JSON.stringify(request));
+			return answer(text);
+		};
+		core.setResponses([capture("x".repeat(48_000)), capture("still full"), ...Array.from({ length: 8 }, () => capture("short"))]);
 
 		const cwd = fs.mkdtempSync(path.join(root, "project-"));
 		const model = core.getModel();
@@ -168,15 +184,16 @@ describe("a member whose context fills", () => {
 		expect((await compacting).message).toContain("compacted reader");
 		await idle("ZZ-DURING");
 		await until(() => member.session.messages.at(-1).role === "assistant" && member.state === "idle");
-		expect(context()).toContain("--- BRIEF ---");
-		expect(context().split("THE-TASK")).toHaveLength(2);
+		expect(requests.at(-1)!.split("--- BRIEF ---")).toHaveLength(2);
+		expect(requests.at(-1)!.split("THE-TASK")).toHaveLength(2);
 		expect(status().context.tokens).toBeLessThan(13_000);
 		expect(status().note).toBeUndefined();
 
-		// The brief is in its context again, so it is not repeated.
+		// Every later request carries it too, once, and the transcript never does.
 		fleet.message("reader", "ZZ-NEXT", false);
 		await idle("ZZ-NEXT");
-		expect(context().split("--- BRIEF ---")).toHaveLength(2);
+		expect(requests.at(-1)!.split("--- BRIEF ---")).toHaveLength(2);
+		expect(context()).not.toContain("--- BRIEF ---");
 		await fleet.dissolve();
 	});
 });

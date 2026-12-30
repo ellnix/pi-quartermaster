@@ -59,7 +59,8 @@ A variant has a `name` (unique in its bucket, no `#`) and optionally `model`
 then one of its variants with odds proportional to variant cost (1 = cheapest;
 a cost of 0 is never drawn unless every available variant is 0). A variant
 with no login, without an input the spec requires, or below `minCostScore` is
-left out. A member's `model` (at `convene_team`, `add_member` or in its agent
+left out. `set_cost` takes `bucket#variant`, a model id or `provider/<id>`,
+not a bucket name. A member's `model` (at `convene_team`, `add_member` or in its agent
 file) takes a bucket, `bucket#variant` or `provider/model-id`. Switching
 provider when one hits its limit mid-run is not done for you.
 

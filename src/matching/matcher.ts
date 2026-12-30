@@ -89,8 +89,8 @@ interface Bucket {
 
 /**
  * The offer of one model in one bucket. Cost: an override on `bucket#variant`,
- * the bucket, the model or `provider/<id>`, then the variant's own, the
- * entry's, and the catalog-derived default — the user's reality always wins.
+ * the model or `provider/<id>`, then the variant's own, the entry's, and the
+ * catalog-derived default — the user's reality always wins.
  */
 function offerOf(
 	bucket: string,
@@ -102,7 +102,6 @@ function offerOf(
 ): Offer {
 	const costOverride =
 		(variant ? overrides.costs.get(`${bucket}#${variant.name}`) : undefined) ??
-		overrides.costs.get(bucket) ??
 		overrides.costs.get(candidate.modelId) ??
 		overrides.costs.get(`provider/${candidate.provider}`);
 	// models.yaml `require` is a veto, not a grant: effective input is the

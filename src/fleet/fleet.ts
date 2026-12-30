@@ -736,6 +736,10 @@ export class Fleet {
 			// The caller starts it once the team's channels are open; with no
 			// task, its first message does. Its events are what will say how a
 			// run goes, so subscribe before it can start.
+			// pi clamps the level to what the model supports.
+			if (member.thinking && session.thinkingLevel !== member.thinking) {
+				warnings.push(`${member.name}: ${draw.modelId} does not support thinking ${member.thinking} — it runs with thinking ${session.thinkingLevel}`);
+			}
 			member.session = session;
 			member.manager = manager;
 			member.state = "unstarted";

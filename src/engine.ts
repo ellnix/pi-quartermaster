@@ -47,6 +47,7 @@ export interface ModelInput {
 	 * this deployment: it skips the spec draw and wins over the agent
 	 * file's own `model` pin. Use it when a draw would be wrong for this
 	 * member, or to try a specific model. The spec's filters do not apply
+	 * (within a named bucket, `require` and `minCostScore` still narrow the variants)
 	 * — a choice made, not drawn — but `rate_member` still resolves to
 	 * this model and to the spec's dimensions.
 	 */
@@ -346,7 +347,7 @@ export interface MessageInput {
 }
 
 export interface SetCostInput {
-	/** "bucket#variant", a bucket, a model id, or "provider/<id>" for every model of a provider. */
+	/** "bucket#variant", a model id, or "provider/<id>" for every model of a provider. */
 	target: string;
 	/** Cost score, 0 to 1, 1 = cheapest. */
 	cost: number;

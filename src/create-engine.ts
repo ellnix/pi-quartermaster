@@ -467,6 +467,18 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		},
 
 		setCost: async (input: SetCostInput): Promise<Ack> => {
+			// No variant would read it: refuse rather than record a fact that does nothing.
+			const variants = state.config.models.get(input.target)?.variants;
+			// A model id still names the model, when some variant runs it.
+			const runs = [...state.config.models.values()].some((e) => e.variants?.some((v) => v.model === input.target));
+			if (variants && !runs) {
+				const targets = variants.map((v) => `"${input.target}#${v.name}"`).join(", ");
+				const models = [...new Set(variants.map((v) => `"${v.model}"`))].join(", ");
+				return {
+					ok: false,
+					message: `"${input.target}" is a bucket, and a cost is set per variant or model: use ${targets}, a variant's model (${models}), or "provider/<id>"`,
+				};
+			}
 			const cost = clamp01(input.cost);
 			setCostOverride(state.overrides, input.target, cost, input.reason);
 			return {

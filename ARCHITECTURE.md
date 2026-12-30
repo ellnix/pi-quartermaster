@@ -288,8 +288,9 @@ workhorse:                # a bucket with variants
   proportional to its cost (uniform when all are 0), at any temperature.
   A bucket's cost, in the penalty and in a `cost` weight, is the average
   of its eligible variants' costs weighted by those odds. A variant's cost
-  comes from a cost override on `bucket#variant`, the bucket, the model or
+  comes from a cost override on `bucket#variant`, the model or
   `provider/<id>`, else the variant's `cost`, the entry's, the catalog. A
+  A
   model that only fills buckets, with no entry or score override of its
   own, does not also compete alone.
 

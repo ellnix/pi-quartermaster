@@ -190,7 +190,7 @@ w:
 			return Math.round(((result.suitability + 0.15) / 1.15) * 100) / 100;
 		};
 		expect(cost()).toBe(0.9);
-		for (const [target, value] of [["provider/a", 0.1], ["a/one", 0.2], ["workhorse", 0.3], ["workhorse#one-low", 0.4]] as const) {
+		for (const [target, value] of [["provider/a", 0.1], ["a/one", 0.2], ["workhorse#one-low", 0.4]] as const) {
 			setCostOverride(overrides, target, value, "why");
 			expect(cost(), target).toBe(value);
 		}
@@ -198,6 +198,23 @@ w:
 		setScoreOverride(overrides, "a/one", "code", 0.5);
 		const loaded = loadOverrides();
 		ok("round trip", loaded.costs.get("a/one")!.cost === 0.2 && loaded.costs.get("workhorse#one-low")!.cost === 0.4 && loaded.scores.get("a/one")![0].value === 0.5);
+	});
+
+	it("reads a cost on a model id as the model's, also when a bucket is keyed by it", () => {
+		const config = configFrom(`
+c/solo:
+  scores: { code: 0.9 }
+  variants:
+    - { name: own, cost: 0.9 }
+    - { name: other, model: b/two, cost: 0.1 }
+`);
+		const share = () => shares(() => drawForSpec(candidates, config, loadOverrides(), none, spec(), "t"), 2000)["c/solo#own"];
+		const overrides = loadOverrides();
+		setCostOverride(overrides, "c/solo", 0.9);
+		ok("the other variant keeps its price", Math.abs(share() - 0.9) < 0.03);
+		setCostOverride(overrides, "c/solo", 0.1);
+		setCostOverride(overrides, "b/two", 0.9);
+		ok("and its model's override counts", Math.abs(share() - 0.1) < 0.03);
 	});
 
 	it("resolves a named bucket, variant or model, and refuses unknown ones", () => {
@@ -260,8 +277,11 @@ bucketed:
 		ok("an unknown variant is refused, not drawn", bad.includes('no variant "nope"') && !member("extra"));
 		ok("an unknown bucket too", (await tool("add_member", { agent: "extra", model: "nobucket" })).includes("not a bucket"));
 		const added = await tool("add_member", { agent: "extra", model: "bucketed#small-low" });
+		ok("no warning when the level is supported", !added.includes("does not support thinking"));
 		ok("add_member names it", added.includes("bucketed#small-low (faux-kids/small, thinking low)"));
 		expect(on("extra")).toBe("small low");
+		const refused = await tool("set_cost", { target: "bucketed", cost: 1 });
+		ok("no cost on a bucket name", refused.includes("bucketed#big-high") && refused.includes("faux-kids/small") && !loadOverrides().costs.has("bucketed"));
 		ok("no override on a variant", (await tool("set_override", { model: "bucketed#big-high", dimension: "code", value: 1 })).includes("per bucket"));
 
 		await runtime.session.prompt("MARK");
@@ -271,6 +291,13 @@ bucketed:
 		expect([saved.bucket, saved.variant, saved.modelId, saved.thinking]).toEqual(["bucketed", "big-high", "faux-kids/big", "high"]);
 
 		// The process ends; the variants have since changed in models.yaml.
+		writeAgentFile(agentDir, "team/models.yaml", `
+bucketed:
+  scores: { code: 0.8 }
+  variants:
+    - { name: big-high, model: faux-kids/small, thinking: minimal, cost: 1 }
+    - { name: small-low, model: faux-kids/big, thinking: medium, cost: 0.5 }
+`);
 		const fleetsMap = (globalThis as any)[Symbol.for("pi-quartermaster.fleets")];
 		fleetsMap.clear();
 		await tool("revive_team");

@@ -6,7 +6,7 @@
   `variants` (`name`, `model`, `thinking`, `cost`): interchangeable ways to
   fill one (cost, capability) level. The draw picks a bucket, then a variant
   by cost odds. `model` also takes `bucket` or `bucket#variant`, and
-  `set_cost` a `bucket` or `bucket#variant`. Members keep their variant and
+  `set_cost` a `bucket#variant`. Members keep their variant and
   thinking level through revive and copy; scores, evidence and ratings
   belong to the bucket. Existing files and evidence work unchanged.
 

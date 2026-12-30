@@ -31,7 +31,7 @@ export interface ScoreOverride {
 }
 
 export interface Overrides {
-	/** By bucket id, "bucket#variant", model id, and "provider/<id>" for provider-wide cost facts. */
+	/** By "bucket#variant", model id, and "provider/<id>" for provider-wide cost facts. */
 	costs: Map<string, CostOverride>;
 	/** By bucket id (a model id for a bucket of one). */
 	scores: Map<string, ScoreOverride[]>;

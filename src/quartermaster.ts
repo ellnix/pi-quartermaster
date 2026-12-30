@@ -271,7 +271,7 @@ const MODEL_FIELD = {
 		Type.String({
 			description:
 				"A models.yaml bucket (draws one of its variants), \"bucket#variant\", or a physical model id (\"provider/model-id\") to pin for this member: it skips the spec draw and overrides the agent file's own `model`. " +
-				"Use it when a draw would be wrong for this member, or to try a specific model. The spec's filters do not apply, and an unknown name, or a model that is not in the " +
+				"Use it when a draw would be wrong for this member, or to try a specific model. The spec's filters do not apply (within a named bucket, `require` and `minCostScore` still narrow the variants when any passes), and an unknown name, or a model that is not in the " +
 				"catalog or has no configured auth, fails that member instead of falling back to a draw.",
 		}),
 	),
@@ -577,10 +577,10 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		description:
 			"Record a durable cost fact. cost is 0 to 1 (1 = cheapest) and accounts for " +
 			"promotions and plans — e.g. when the user says their new subscription makes a " +
-			"provider 5x cheaper. target is \"bucket#variant\" (one variant), a bucket, a model id (that model in every bucket), " +
-			"or \"provider/<id>\" (every model of that provider); where several apply, the first in that order wins.",
+			"provider 5x cheaper. target is \"bucket#variant\" (one variant), a model id (that model in every bucket) or " +
+			"\"provider/<id>\" (every model of that provider); where several apply, the first in that order wins. A bucket name is not a target.",
 		parameters: Type.Object({
-			target: Type.String({ description: "\"bucket#variant\", a bucket, a model id, or \"provider/<id>\"." }),
+			target: Type.String({ description: "\"bucket#variant\", a model id, or \"provider/<id>\"." }),
 			cost: Type.Number({ minimum: 0, maximum: 1, description: "Cost score, 1 = cheapest." }),
 			reason: Type.Optional(Type.String({ description: "Provenance, recorded with the override." })),
 		}),

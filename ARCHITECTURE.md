@@ -290,7 +290,6 @@ workhorse:                # a bucket with variants
   of its eligible variants' costs weighted by those odds. A variant's cost
   comes from a cost override on `bucket#variant`, the model or
   `provider/<id>`, else the variant's `cost`, the entry's, the catalog. A
-  A
   model that only fills buckets, with no entry or score override of its
   own, does not also compete alone.
 

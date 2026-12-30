@@ -1,13 +1,14 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.9.0]
 ### Added
 - `compact_member` summarizes an idle member's history (#88). `team_list`
   shows each member's context size, and a warning report arrives when one
   passes 65% of its window. A member whose context was compacted, by this
   or by pi itself, keeps its brief: its model gets it word for word with
   every request.
-### Added
 - Model variants (#86). A `models.yaml` entry is a bucket that may list
   `variants` (`name`, `model`, `thinking`, `cost`): interchangeable ways to
   fill one (cost, capability) level. The draw picks a bucket, then a variant
@@ -15,7 +16,6 @@
   `set_cost` a `bucket#variant`. Members keep their variant and
   thinking level through revive and copy; scores, evidence and ratings
   belong to the bucket. Existing files and evidence work unchanged.
-
 ### Fixed
 - A score override on a target that also had a cost override could be written
   under another target's key in `overrides.yaml`.

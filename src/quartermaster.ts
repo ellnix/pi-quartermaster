@@ -528,6 +528,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "rate_member",
+		executionMode: "sequential",
 		label: "Rate member outcome",
 		description:
 			"Rate a member's outcome at return-time, when your judgment is freshest. " +
@@ -558,6 +559,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "revise_rating",
+		executionMode: "sequential",
 		label: "Revise rating",
 		description:
 			"Revise an earlier rate_member rating by its id (rt<n>, from the rating's answer), when a later " +
@@ -580,6 +582,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "set_cost",
+		executionMode: "sequential",
 		label: "Set cost fact",
 		description:
 			"Record a durable cost fact. cost is 0 to 1 (1 = cheapest) and accounts for " +
@@ -596,6 +599,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "set_override",
+		executionMode: "sequential",
 		label: "Set score override",
 		description:
 			"Set a durable score override for a models.yaml bucket (a model id when it has no variants) on a dimension; " +
@@ -621,6 +625,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "resolve_ask",
+		executionMode: "sequential",
 		label: "Resolve ask",
 		description:
 			"Resolve a pending permission ask. Categories listed as escalate-only in " +
@@ -637,6 +642,7 @@ export default function quartermaster(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		name: "message_member",
+		executionMode: "sequential",
 		label: "Message member",
 		description:
 			"Send a message to one member of the convened team, with the engine's " +

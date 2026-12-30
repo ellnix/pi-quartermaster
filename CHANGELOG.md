@@ -3,8 +3,8 @@
 ## [Unreleased]
 ### Fixed
 - A call made in the same step as a team change could see the old team, or
-  a half-removed worktree (#91). The tools that change a team or its
-  worktrees now make that step's calls run one after another, as listed.
+  a half-removed worktree (#91). A step with a tool that writes now runs its
+  calls one after another, as listed; steps that only read stay parallel.
 
 ## [0.9.0]
 ### Added

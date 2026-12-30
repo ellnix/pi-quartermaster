@@ -31,9 +31,9 @@ export interface ScoreOverride {
 }
 
 export interface Overrides {
-	/** By model id, and by "provider/<id>" for provider-wide cost facts. */
+	/** By "bucket#variant", model id, and "provider/<id>" for provider-wide cost facts. */
 	costs: Map<string, CostOverride>;
-	/** By model id. */
+	/** By bucket id (a model id for a bucket of one). */
 	scores: Map<string, ScoreOverride[]>;
 }
 
@@ -115,20 +115,18 @@ function saveOverrides(overrides: Overrides): void {
 		"# this file may be rewritten by the engine at any time.",
 	];
 
-	const seen = new Set<string>();
-	for (const [target, cost] of overrides.costs) {
-		lines.push(`${target}:`);
-		lines.push(`  cost: ${round(cost.cost)}  # set ${cost.setAt}${cost.reason ? `: ${cost.reason}` : ""}`);
-		lines.push(`  _set_at: "${cost.setAt}"`);
-		if (cost.reason) lines.push(`  _reason: "${cost.reason.replace(/"/g, "'")}"`);
-		seen.add(target);
-	}
-
-	for (const [model, scores] of overrides.scores) {
-		if (!seen.has(model)) {
-			lines.push(`${model}:`);
-			seen.add(model);
+	// One block per target: a cost and scores on the same one share its key.
+	for (const target of new Set([...overrides.costs.keys(), ...overrides.scores.keys()])) {
+		// Quoted only when YAML needs it: bucket names are the user's own.
+		lines.push(`${yaml.dump(target, { lineWidth: -1 }).trimEnd()}:`);
+		const cost = overrides.costs.get(target);
+		if (cost) {
+			lines.push(`  cost: ${round(cost.cost)}  # set ${cost.setAt}${cost.reason ? `: ${cost.reason}` : ""}`);
+			lines.push(`  _set_at: "${cost.setAt}"`);
+			if (cost.reason) lines.push(`  _reason: "${cost.reason.replace(/"/g, "'")}"`);
 		}
+		const scores = overrides.scores.get(target);
+		if (!scores) continue;
 		lines.push("  scores:");
 		for (const s of scores) {
 			lines.push(`    ${s.dimension}: ${round(s.value)}  # override ${s.setAt}${s.reason ? `: ${s.reason}` : ""}`);

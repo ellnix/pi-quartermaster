@@ -94,6 +94,23 @@ The user's answers, not defaults, decide the team.
    the user is willing to pay for needs at least a rough score. A
    `cost`-only entry is price knowledge with no quality judgement and
    stays unrated; evidence never admits a model the user did not list.
+
+   When the user has several interchangeable ways to fill one level (the
+   same model at two thinking levels, or two models they rate alike), write
+   one **bucket** with `variants` instead of repeating entries:
+
+   ```yaml
+   workhorse:
+     scores: { code: 0.85, reasoning: 0.8 }
+     variants:
+       - { name: sonnet-low, model: claude-code/claude-sonnet-5-6, thinking: low, cost: 0.9 }
+       - { name: deepseek-high, model: opencode-go/deepseek-v4.1-flash, thinking: high, cost: 0.45 }
+   ```
+
+   Scores and ratings belong to the bucket. `name` is required (unique, no
+   `#`); `model` defaults to the entry's key, `thinking` to pi's. Variants
+   are drawn with odds proportional to `cost` (0 is never drawn unless all
+   are 0).
 5. **Write the mailbox templates** to `team/mailboxes/<name>.md` —
    `name` and `description` in frontmatter, the preamble as the body.
    Templates carry **no endpoints**: the convene call's channel wiring

@@ -51,7 +51,8 @@ import type {
 import type { QuartermasterConfig, AgentDef } from "../config/index.ts";
 import type { MailboxDef } from "../config/mailboxes.ts";
 import { validateSpec, type SpecDef } from "../config/spec.ts";
-import { drawForSpec, type Candidate } from "../matching/matcher.ts";
+import { describeModel } from "../model-label.ts";
+import { drawForSpec, resolveNamed, type Candidate, type ModelChoice } from "../matching/matcher.ts";
 import type { EvidenceStore } from "../matching/evidence.ts";
 import type { Overrides } from "../matching/overrides.ts";
 import { createJournal, reopenJournal, type Change, type Origin, type QueuedMessage, type Revision, type RevisionMember, type TeamJournal } from "./journal.ts";
@@ -71,7 +72,13 @@ interface FleetMember {
 	agent: AgentDef;
 	/** The resolved spec this member was convened under. */
 	spec?: SpecDef;
+	/** The physical model it runs on. */
 	modelId?: string;
+	/** Where its ratings go; the model id for a bucket of one. */
+	bucket?: string;
+	variant?: string;
+	/** The variant's thinking level; pi's default when absent. */
+	thinking?: ModelChoice["thinking"];
 	/** An explicit choice for this deployment; wins over the agent file's pin. */
 	modelOverride?: string;
 	modelSource?: ModelSource;
@@ -275,7 +282,7 @@ export class Fleet {
 			}
 			if (request.model !== undefined && request.model.trim() === "") {
 				throw new Error(
-					`member "${request.agent}": model is empty — name a physical model id (provider/model-id), or omit it to use the agent's pin or the spec's draw`,
+					`member "${request.agent}": model is empty — name a bucket, bucket#variant or physical model id (provider/model-id), or omit it to use the agent's pin or the spec's draw`,
 				);
 			}
 		}
@@ -409,6 +416,9 @@ export class Fleet {
 				state: m.state,
 				note: m.note,
 				modelId: m.modelId,
+				bucket: m.bucket,
+				variant: m.variant,
+				thinking: m.thinking,
 				sessionFile: sessionFileOf(m),
 				entryId: m.entryId ?? null,
 				placement: m.placement,
@@ -447,6 +457,9 @@ export class Fleet {
 				tools: m.tools,
 				spec: m.spec,
 				modelId: m.modelId,
+				bucket: m.bucket,
+				variant: m.variant,
+				thinking: m.thinking,
 				modelSource: m.modelSource,
 				modelOverride: m.modelOverride,
 				task: m.task,
@@ -556,6 +569,9 @@ export class Fleet {
 			member: member.name,
 			definition: member.agent.definition,
 			model: member.modelId,
+			bucket: member.bucket,
+			variant: member.variant,
+			thinking: member.thinking,
 			modelSource: member.modelSource,
 			dimensions: rating?.dimensions,
 			via,
@@ -648,6 +664,9 @@ export class Fleet {
 				return;
 			}
 			member.modelId = draw.modelId;
+			member.bucket = draw.bucket;
+			member.variant = draw.variant;
+			member.thinking = draw.thinking;
 			member.modelSource = draw.source;
 
 			// One catalog check for all three sources: an override that does not
@@ -670,7 +689,7 @@ export class Fleet {
 				if (filters.require?.length) {
 					// The same narrowing the matcher applies: models.yaml `require`
 					// is a veto over the catalog's claim, never a grant.
-					const listed = this.config.models.get(draw.modelId)?.require;
+					const listed = this.config.models.get(draw.bucket)?.require;
 					const input = (model.input as string[]).filter((m) => !listed || listed.includes(m));
 					const lacking = filters.require.filter((m) => !input.includes(m));
 					if (lacking.length > 0) notes.push(`lacks ${lacking.join("+")} input that the spec requires`);
@@ -678,7 +697,7 @@ export class Fleet {
 				if (filters.minScores && Object.keys(filters.minScores).length > 0) {
 					notes.push(`the spec's score floors (${Object.keys(filters.minScores).join(", ")}) were not applied`);
 				}
-				if (filters.minCostScore !== undefined) {
+				if (filters.minCostScore !== undefined && !draw.costFloorMet) {
 					notes.push(`the spec's cost floor (${filters.minCostScore}) was not applied`);
 				}
 				if (notes.length > 0) {
@@ -717,6 +736,10 @@ export class Fleet {
 			// The caller starts it once the team's channels are open; with no
 			// task, its first message does. Its events are what will say how a
 			// run goes, so subscribe before it can start.
+			// pi clamps the level to what the model supports.
+			if (member.thinking && session.thinkingLevel !== member.thinking) {
+				warnings.push(`${member.name}: ${draw.modelId} does not support thinking ${member.thinking} — it runs with thinking ${session.thinkingLevel}`);
+			}
 			member.session = session;
 			member.manager = manager;
 			member.state = "unstarted";
@@ -757,7 +780,14 @@ export class Fleet {
 		member.tools ??= [...new Set([...(member.agent.tools ?? DEFAULT_TOOLS), ...tools.map((t) => t.name)])];
 		process.env[CHILD_MARKER] = "1";
 		try {
-			const created = await createAgentSession({ cwd, model, tools: member.tools, customTools: tools, sessionManager: manager });
+			const created = await createAgentSession({
+				cwd,
+				model,
+				thinkingLevel: member.thinking,
+				tools: member.tools,
+				customTools: tools,
+				sessionManager: manager,
+			});
 			return created.session;
 		} finally {
 			delete process.env[CHILD_MARKER];
@@ -1795,7 +1825,7 @@ export class Fleet {
 		if (input.model !== undefined && input.model.trim() === "") {
 			return {
 				ok: false,
-				message: `model is empty — name a physical model id (provider/model-id), or omit it to use the agent's pin or the spec's draw`,
+				message: `model is empty — name a bucket, bucket#variant or physical model id (provider/model-id), or omit it to use the agent's pin or the spec's draw`,
 			};
 		}
 		const resolved = this.resolveAgent(input.agent, input.name);
@@ -1837,7 +1867,7 @@ export class Fleet {
 			ok: true,
 			// Several draws can raise the same note; one line each.
 			warnings: [...new Set(warnings)],
-			message: `added ${member.name} on ${member.modelId}${task === "" ? " (idle, not started — its first message starts it)" : ""}. Existing members hear of any new channels at their next message.`,
+			message: `added ${member.name} on ${describeModel(member.modelId!, member)}${task === "" ? " (idle, not started — its first message starts it)" : ""}. Existing members hear of any new channels at their next message.`,
 		};
 	}
 
@@ -2010,6 +2040,9 @@ export class Fleet {
 			member: member.name,
 			definition: member.agent.definition,
 			model: member.modelId,
+			bucket: member.bucket,
+			variant: member.variant,
+			thinking: member.thinking,
 			modelSource: member.modelSource,
 			dimensions: rating?.dimensions,
 			reason: input.reason,
@@ -2031,6 +2064,8 @@ export class Fleet {
 	 */
 	memberForRating(memberName: string): {
 		modelId?: string;
+		/** Where its evidence goes. */
+		bucket?: string;
 		state: MemberStatus["state"];
 		note?: string;
 		/** Runs started; 0 means the member never got to work, so there is no outcome. */
@@ -2046,7 +2081,7 @@ export class Fleet {
 				if (dimension !== "cost" && weight > 0) dimensions.push({ dimension, weight });
 			}
 		}
-		return { modelId: member.modelId, state: member.state, note: member.note, runs: member.runs ?? 0, dimensions };
+		return { modelId: member.modelId, bucket: member.bucket ?? member.modelId, state: member.state, note: member.note, runs: member.runs ?? 0, dimensions };
 	}
 
 	/**
@@ -2119,38 +2154,40 @@ export class Fleet {
 	private async resolveModel(
 		member: FleetMember,
 		warnings: string[],
-	): Promise<{ ok: true; modelId: string; source: ModelSource } | { ok: false; error: string }> {
+	): Promise<(ModelChoice & { ok: true; source: ModelSource; costFloorMet?: boolean }) | { ok: false; error: string }> {
 		// Precedence: the deployment's explicit choice, then the agent file's
 		// standing pin, then the spec's draw. An override that is wrong must
 		// not silently fall back to a draw the user did not ask for;
 		// spawnMember reports the problem instead.
-		if (member.modelOverride) {
-			return { ok: true, modelId: member.modelOverride, source: "override" };
-		}
-		if (member.agent.model) {
-			return { ok: true, modelId: member.agent.model, source: "pin" };
+		const spec = member.spec;
+		const named = member.modelOverride || member.agent.model;
+		if (named) {
+			const source = member.modelOverride ? "override" : "pin";
+			const choice = resolveNamed(named, () => this.candidates(), this.config, this.overrides, spec);
+			if (!choice.ok) return { ok: false, error: `${MODEL_SOURCE_LABEL[source]} ${choice.error}` };
+			return { ...choice, source };
 		}
 
-		const spec = member.spec;
 		if (!spec) {
 			return { ok: false, error: "no spec and no model pin — the agent file must set one" };
 		}
 
-		const candidates: Candidate[] = this.ctx.modelRegistry
-			.getAvailable()
-			.map((model) => ({
-				modelId: `${model.provider}/${model.id}`,
-				name: model.name,
-				provider: String(model.provider),
-				input: model.input as string[],
-				catalogCostPerMtok: model.cost?.input ?? 1,
-				hasAuth: this.ctx.modelRegistry.hasConfiguredAuth(model),
-			}));
-
-		const result = drawForSpec(candidates, this.config, this.overrides, this.evidence, spec, "member spec");
+		const result = drawForSpec(this.candidates(), this.config, this.overrides, this.evidence, spec, "member spec");
 		warnings.push(...result.notes);
 		if (!result.ok) return { ok: false, error: result.error };
-		return { ok: true, modelId: result.modelId, source: "draw" };
+		const { modelId, bucket, variant, thinking } = result;
+		return { ok: true, modelId, bucket, variant, thinking, source: "draw" };
+	}
+
+	private candidates(): Candidate[] {
+		return this.ctx.modelRegistry.getAvailable().map((model) => ({
+			modelId: `${model.provider}/${model.id}`,
+			name: model.name,
+			provider: String(model.provider),
+			input: model.input as string[],
+			catalogCostPerMtok: model.cost?.input ?? 1,
+			hasAuth: this.ctx.modelRegistry.hasConfiguredAuth(model),
+		}));
 	}
 
 	/**
@@ -2162,7 +2199,7 @@ export class Fleet {
 	private modelProblem(modelId: string): string | undefined {
 		const slash = modelId.indexOf("/");
 		if (slash <= 0 || slash === modelId.length - 1) {
-			return `"${modelId}" is not a physical model id — use provider/model-id`;
+			return `"${modelId}" is not a bucket, bucket#variant or physical model id — name a bucket from models.yaml or use provider/model-id`;
 		}
 		const model = this.ctx.modelRegistry.find(modelId.slice(0, slash), modelId.slice(slash + 1));
 		if (!model) return `"${modelId}" is not in the model catalog`;
@@ -2187,6 +2224,9 @@ export class Fleet {
 			description: m.agent.description.split("\n")[0],
 			spec: m.spec ? `τ${m.spec.temperature} ${Object.keys(m.spec.weights).join(",")}` : undefined,
 			model: m.modelId,
+			bucket: m.bucket,
+			variant: m.variant,
+			thinking: m.thinking,
 			modelSource: m.modelSource,
 			state: m.state,
 			note: m.note,
@@ -2343,6 +2383,10 @@ function restoredMember(saved: RevisionMember): FleetMember {
 		tools: saved.tools,
 		spec: saved.spec,
 		modelId: saved.modelId,
+		// A journal written before buckets has only the model: that is its bucket.
+		bucket: saved.bucket ?? saved.modelId,
+		variant: saved.variant,
+		thinking: saved.thinking,
 		modelSource: saved.modelSource,
 		modelOverride: saved.modelOverride,
 		task: saved.task,

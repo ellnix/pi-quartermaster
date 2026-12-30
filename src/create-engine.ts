@@ -354,22 +354,23 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			// trials never landed must not get an id that revise_rating would
 			// later subtract from nothing.
 			const dims = resolution.dimensions;
-			const modelId = resolution.modelId;
+			// Evidence belongs to the bucket, whichever variant did the work.
+			const bucket = resolution.bucket ?? resolution.modelId;
 			let rating: RatingEntry | undefined;
 			let ledgerError: string | undefined;
 			try {
 				withEvidenceLock(() => {
 					refreshEvidence(state.evidence);
-					for (const { dimension, weight } of dims) addTrial(state.evidence, modelId, dimension, outcome, weight);
+					for (const { dimension, weight } of dims) addTrial(state.evidence, bucket, dimension, outcome, weight);
 					try {
 						saveEvidence(state.evidence);
 					} catch (err) {
 						refreshEvidence(state.evidence); // drop the unsaved trials
 						throw err;
 					}
-					logEvidence(dims.map(({ dimension }) => ({ model: modelId, dimension, outcome, note: input.note ?? null })));
+					logEvidence(dims.map(({ dimension }) => ({ model: bucket, dimension, outcome, note: input.note ?? null })));
 					try {
-						rating = appendRating({ ts: Date.now(), team: fleet.id, member: input.member, model: modelId, dimensions: dims, outcome, note: input.note });
+						rating = appendRating({ ts: Date.now(), team: fleet.id, member: input.member, model: bucket, dimensions: dims, outcome, note: input.note });
 					} catch (err) {
 						ledgerError = (err as Error).message;
 					}
@@ -386,7 +387,7 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 			}
 			return {
 				ok: true,
-				message: `${rating ? `rating ${rating.id}: ` : ""}rated ${input.member} = ${outcome} (${outcomeBand(outcome).name})${input.note ? ` — ${input.note}` : ""}; evidence updated on ${modelId} for ${dims.map((d) => d.dimension).join(", ")}`,
+				message: `${rating ? `rating ${rating.id}: ` : ""}rated ${input.member} = ${outcome} (${outcomeBand(outcome).name})${input.note ? ` — ${input.note}` : ""}; evidence updated on ${bucket} for ${dims.map((d) => d.dimension).join(", ")}`,
 				...(warnings.length ? { warnings } : {}),
 			};
 		},
@@ -466,6 +467,18 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		},
 
 		setCost: async (input: SetCostInput): Promise<Ack> => {
+			// No variant would read it: refuse rather than record a fact that does nothing.
+			const variants = state.config.models.get(input.target)?.variants;
+			// A model id still names the model, when some variant runs it.
+			const runs = [...state.config.models.values()].some((e) => e.variants?.some((v) => v.model === input.target));
+			if (variants && !runs) {
+				const targets = variants.map((v) => `"${input.target}#${v.name}"`).join(", ");
+				const models = [...new Set(variants.map((v) => `"${v.model}"`))].join(", ");
+				return {
+					ok: false,
+					message: `"${input.target}" is a bucket, and a cost is set per variant or model: use ${targets}, a variant's model (${models}), or "provider/<id>"`,
+				};
+			}
 			const cost = clamp01(input.cost);
 			setCostOverride(state.overrides, input.target, cost, input.reason);
 			return {
@@ -475,6 +488,10 @@ export function createEngine(ctx: ExtensionToolContext): QuartermasterEngine {
 		},
 
 		setOverride: async (input: SetOverrideInput): Promise<Ack> => {
+			const hash = input.model.lastIndexOf("#");
+			if (hash > 0 && state.config.models.get(input.model.slice(0, hash))?.variants) {
+				return { ok: false, message: `scores are per bucket: set the override on "${input.model.slice(0, hash)}", not on a variant` };
+			}
 			const value = clamp01(input.value);
 			setScoreOverride(state.overrides, input.model, input.dimension, value, input.reason);
 			return {

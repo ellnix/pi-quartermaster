@@ -64,7 +64,9 @@ Standing orders for the quartermaster.
    When the user names a model, pass it as that member's `model`: it is a
    choice, not a draw — it skips the spec's filters and wins over the
    agent file's pin, which is exactly what is wanted for an experiment,
-   and wrong when the spec exists to keep a member inside a pool.
+   and wrong when the spec exists to keep a member inside a pool. `model`
+   also takes a `models.yaml` bucket (one of its variants is drawn) or
+   `bucket#variant`.
 3. Declare the channel wiring up front: every mailbox with its
    endpoints. The wiring is the single authority for who talks to whom;
    creating a channel mid-flight is a recorded decision, not a

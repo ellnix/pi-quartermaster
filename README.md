@@ -39,6 +39,31 @@ team/authority.jsonc              # which tool categories the quartermaster
                                   # may approve alone vs. must escalate
 ```
 
+A `models.yaml` entry is a **bucket**, one (cost, capability) level:
+
+```yaml
+workhorse:                  # a bucket: scores, overrides and ratings belong to it
+  scores: { code: 0.85, reasoning: 0.8 }
+  variants:                 # interchangeable ways to fill it
+    - { name: sonnet-low, model: claude-code/claude-sonnet-5-6, thinking: low, cost: 0.9 }
+    - { name: deepseek-high, model: opencode-go/deepseek-v4.1-flash, thinking: high, cost: 0.45 }
+
+anthropic/claude-opus-4-8:  # no variants: a bucket of one, named after its model
+  scores: { code: 0.9 }
+  cost: 0.15
+```
+
+A variant has a `name` (unique in its bucket, no `#`) and optionally `model`
+(default: the entry's key), `thinking` (`off`, `minimal`, `low`, `medium`,
+`high`, `xhigh` or `max`; default: pi's) and `cost`. The draw picks a bucket,
+then one of its variants with odds proportional to variant cost (1 = cheapest;
+a cost of 0 is never drawn unless every available variant is 0). A variant
+with no login, without an input the spec requires, or below `minCostScore` is
+left out. `set_cost` takes `bucket#variant`, a model id or `provider/<id>`,
+not a bucket name. A member's `model` (at `convene_team`, `add_member` or in its agent
+file) takes a bucket, `bucket#variant` or `provider/model-id`. Switching
+provider when one hits its limit mid-run is not done for you.
+
 Project overrides live in `.pi/agents/` and `.pi/team/` — optional, and
 fine to never use.
 

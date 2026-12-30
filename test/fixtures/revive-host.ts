@@ -10,7 +10,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall, type FauxModelDefinition } from "@earendil-works/pi-ai";
 import {
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
@@ -44,11 +44,11 @@ export type Responder = (context: any) => any;
  * "convene" in the child (its writer makes unstaged work, then hangs) and
  * "check" in the suite (kids just answer "done").
  */
-export function createHost(agentDir: string, repo: string, phase: Phase, responder?: (seen: string[]) => Responder) {
+export function createHost(agentDir: string, repo: string, phase: Phase, responder?: (seen: string[]) => Responder, kidModels?: FauxModelDefinition[]) {
 	// `faux-gone` exists only while the team is convened: a model that has since
 	// become unavailable.
 	const parent = createFauxCore({ provider: "faux-parent" });
-	const kids = createFauxCore({ provider: "faux-kids" });
+	const kids = createFauxCore({ provider: "faux-kids", models: kidModels });
 	const gone = createFauxCore({ provider: "faux-gone" });
 	(globalThis as any).qmFauxProviders = [parent, kids, ...(phase === "convene" ? [gone] : [])].map((core) =>
 		createProvider({

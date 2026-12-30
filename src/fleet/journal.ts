@@ -14,6 +14,7 @@
  * last line — no newline, the write never finished — which is ignored.
  */
 
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -53,6 +54,10 @@ export interface MemberDefinition {
 	tools?: string[];
 	spec?: SpecDef;
 	modelId?: string;
+	/** Absent in journals written before buckets: the bucket is the model id. */
+	bucket?: string;
+	variant?: string;
+	thinking?: ThinkingLevel;
 	modelSource?: ModelSource;
 	modelOverride?: string;
 	/** The original task, trimmed; "" when convened idle. */

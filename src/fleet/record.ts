@@ -299,6 +299,9 @@ export interface CompositionEntry {
 	/** The agent definition (file) behind the member. */
 	definition?: string;
 	model?: string;
+	bucket?: string;
+	variant?: string;
+	thinking?: string;
 	/** How the model was resolved: an explicit choice, an agent pin, or the draw. */
 	modelSource?: ModelSource;
 	dimensions?: Array<{ dimension: string; weight: number }>;

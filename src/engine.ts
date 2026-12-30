@@ -43,7 +43,7 @@ export interface SpecOverrideInput {
  */
 export interface ModelInput {
 	/**
-	 * A physical model id ("provider/model-id") pinning this member for
+	 * A bucket, "bucket#variant" or physical model id ("provider/model-id") pinning this member for
 	 * this deployment: it skips the spec draw and wins over the agent
 	 * file's own `model` pin. Use it when a draw would be wrong for this
 	 * member, or to try a specific model. The spec's filters do not apply
@@ -178,6 +178,11 @@ export interface MemberStatus {
 	description: string;
 	spec?: string;
 	model?: string;
+	/** Its models.yaml bucket (the model id for a bucket of one) and variant. */
+	bucket?: string;
+	variant?: string;
+	/** The thinking level its variant set. */
+	thinking?: string;
 	/**
 	 * How the member got its model: `override` (an explicit `model` at
 	 * convene or add_member), `pin` (the agent file's own `model`), or
@@ -341,7 +346,7 @@ export interface MessageInput {
 }
 
 export interface SetCostInput {
-	/** A model id, or "provider/<id>" for every model of a provider. */
+	/** "bucket#variant", a bucket, a model id, or "provider/<id>" for every model of a provider. */
 	target: string;
 	/** Cost score, 0 to 1, 1 = cheapest. */
 	cost: number;

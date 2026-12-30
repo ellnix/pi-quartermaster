@@ -17,15 +17,52 @@
  * `cost`-only entry is price knowledge without a quality judgement, so it
  * stays unrated. Evidence never admits a model — it refines the dimensions
  * of one you listed.
+ *
+ * An entry is a **bucket**, one (cost, capability) level keyed by its id. Its
+ * optional `variants` are interchangeable ways to fill it — possibly different
+ * models, at different thinking levels. An entry without them is a bucket of
+ * one, named after its model. Scores and evidence belong to the bucket.
  */
 
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import yaml from "js-yaml";
 import { projectTeamDir, teamDir } from "./paths.ts";
 import type { DiscoveryWarning } from "./agents.ts";
 
+// A record, so the compiler complains when pi gains or drops a level.
+const THINKING_LEVELS: Record<ThinkingLevel, true> = {
+	off: true,
+	minimal: true,
+	low: true,
+	medium: true,
+	high: true,
+	xhigh: true,
+	max: true,
+};
+
+/** One way to fill a bucket. */
+export interface ModelVariant {
+	/** Unique in its bucket; no `#`. */
+	name: string;
+	/** Physical model id, "provider/model-id"; the entry's key when the file omits it. */
+	model: string;
+	/** pi's thinking level for the member; pi's own default when absent. */
+	thinking?: ThinkingLevel;
+	/** Cost score, 0-1, 1 = cheapest. Beats the entry's `cost`. */
+	cost?: number;
+}
+
+/** Whether a string has the shape of a physical model id, "provider/model-id". */
+export function isModelId(id: string): boolean {
+	const slash = id.indexOf("/");
+	return slash > 0 && slash < id.length - 1;
+}
+
 export interface ModelEntry {
+	/** Interchangeable ways to fill this bucket; absent means a bucket of one. */
+	variants?: ModelVariant[];
 	/** Score priors by dimension, 0-1. */
 	scores?: Record<string, number>;
 	/** Cost score, 0-1, 1 = cheapest. Overrides the catalog list cost. */
@@ -109,6 +146,18 @@ function collectFile(filePath: string, models: Map<string, ModelEntry>, warnings
 		const require = readRequire(obj.require, filePath, id, warnings);
 		if (require) entry.require = require;
 
+		if (obj.variants !== undefined) {
+			const variants = readVariants(obj.variants, filePath, id, warnings);
+			if (variants.length > 0) {
+				entry.variants = variants;
+			} else if (!isModelId(id)) {
+				warnings.push({ file: filePath, message: `bucket "${id}": no valid variant — skipped` });
+				continue;
+			} else {
+				warnings.push({ file: filePath, message: `model "${id}": no valid variant — read as a plain model entry` });
+			}
+		}
+
 		models.set(id, entry);
 	}
 }
@@ -141,4 +190,52 @@ function readRequire(
 		return undefined;
 	}
 	return modalities;
+}
+
+/**
+ * Read an entry's `variants`. A variant that cannot be named or has no usable
+ * model is skipped; a bad `thinking` or `cost` is dropped from its variant.
+ */
+function readVariants(raw: unknown, filePath: string, id: string, warnings: DiscoveryWarning[]): ModelVariant[] {
+	const warn = (message: string): void => {
+		warnings.push({ file: filePath, message: `bucket "${id}": ${message}` });
+	};
+	if (!Array.isArray(raw)) {
+		warn("variants must be a list — ignored");
+		return [];
+	}
+	const variants: ModelVariant[] = [];
+	for (const [index, value] of (raw as unknown[]).entries()) {
+		if (typeof value !== "object" || value === null || Array.isArray(value)) {
+			warn(`variant ${index + 1} must be an object — skipped`);
+			continue;
+		}
+		const { name, model = id, thinking, cost } = value as Record<string, unknown>;
+		if (typeof name !== "string" || name.trim() === "" || name.includes("#")) {
+			warn(`variant ${index + 1} needs a name without "#" — skipped`);
+			continue;
+		}
+		if (variants.some((v) => v.name === name)) {
+			warn(`variant "${name}" is listed twice — second occurrence skipped`);
+			continue;
+		}
+		if (typeof model !== "string" || !isModelId(model)) {
+			warn(`variant "${name}" needs a model (provider/model-id) — skipped`);
+			continue;
+		}
+		const variant: ModelVariant = { name, model };
+		if (thinking !== undefined) {
+			if (typeof thinking === "string" && Object.hasOwn(THINKING_LEVELS, thinking)) {
+				variant.thinking = thinking as ThinkingLevel;
+			} else {
+				warn(`variant "${name}": thinking must be one of ${Object.keys(THINKING_LEVELS).join(", ")} — ignored`);
+			}
+		}
+		if (cost !== undefined) {
+			if (typeof cost === "number" && Number.isFinite(cost)) variant.cost = Math.max(0, Math.min(1, cost));
+			else warn(`variant "${name}": cost is not a number — ignored`);
+		}
+		variants.push(variant);
+	}
+	return variants;
 }

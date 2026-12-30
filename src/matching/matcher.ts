@@ -1,6 +1,11 @@
 /**
  * The matcher: filter, then draw.
  *
+ * What competes is a **bucket** (a models.yaml entry, or an unlisted model on
+ * its own); the draw then picks one of the winner's variants with odds
+ * proportional to variant cost. Auth, `require` and the cost floor filter
+ * variants; rating and score floors act on buckets.
+ *
  * One draw per convened session — never per message. Selection is
  * two-layer chaos with a floor: every candidate's score on a dimension
  * is a Thompson sample from its evidence posterior when evidence exists
@@ -26,7 +31,9 @@
  *   so their relative odds hold at any lambda and any temperature.
  */
 
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ModelEntry, QuartermasterConfig, SpecDef } from "../config/index.ts";
+import type { ModelVariant } from "../config/models.ts";
 import { evidenceMean, evidenceSample, type EvidenceStore, type Prior } from "./evidence.ts";
 import type { Overrides } from "./overrides.ts";
 
@@ -42,9 +49,18 @@ export interface Candidate {
 	hasAuth: boolean;
 }
 
-export interface DrawSuccess {
-	ok: true;
+/** What a member runs on: its bucket, and the variant of it when there is one. */
+export interface ModelChoice {
+	/** Where scores and evidence live; the model id for a bucket of one. */
+	bucket: string;
+	variant?: string;
+	/** The physical model, "provider/model-id". */
 	modelId: string;
+	thinking?: ThinkingLevel;
+}
+
+export interface DrawSuccess extends ModelChoice {
+	ok: true;
 	source: "pin" | "draw";
 	suitability: number;
 	notes: string[];
@@ -57,6 +73,167 @@ export interface DrawFailure {
 }
 
 export type DrawResult = DrawSuccess | DrawFailure;
+
+/** A variant of a bucket that could run now. */
+interface Offer {
+	choice: ModelChoice;
+	input: string[];
+	costScore: number;
+}
+
+interface Bucket {
+	id: string;
+	entry: ModelEntry | undefined;
+	offers: Offer[];
+}
+
+/**
+ * The offer of one model in one bucket. Cost: an override on `bucket#variant`,
+ * the bucket, the model or `provider/<id>`, then the variant's own, the
+ * entry's, and the catalog-derived default — the user's reality always wins.
+ */
+function offerOf(
+	bucket: string,
+	variant: ModelVariant | undefined,
+	candidate: Candidate,
+	entry: ModelEntry | undefined,
+	overrides: Overrides,
+	catalogDefault: (candidate: Candidate) => number,
+): Offer {
+	const costOverride =
+		(variant ? overrides.costs.get(`${bucket}#${variant.name}`) : undefined) ??
+		overrides.costs.get(bucket) ??
+		overrides.costs.get(candidate.modelId) ??
+		overrides.costs.get(`provider/${candidate.provider}`);
+	// models.yaml `require` is a veto, not a grant: effective input is the
+	// catalog's list intersected with it. It can remove a modality the
+	// catalog claims, never add one the catalog omits.
+	const input = entry?.require ? candidate.input.filter((m) => entry.require!.includes(m)) : candidate.input;
+	return {
+		choice: { bucket, variant: variant?.name, modelId: candidate.modelId, thinking: variant?.thinking },
+		input,
+		costScore: costOverride?.cost ?? variant?.cost ?? entry?.cost ?? catalogDefault(candidate),
+	};
+}
+
+/**
+ * Catalog-derived default cost score: log-scale among the authenticated
+ * candidates, 1 = cheapest.
+ */
+function catalogScale(withAuth: Candidate[]): (candidate: Candidate) => number {
+	const costs = withAuth.map((c) => Math.max(0.01, c.catalogCostPerMtok));
+	const logMin = Math.log(Math.min(...costs));
+	const logMax = Math.log(Math.max(...costs));
+	return (candidate) =>
+		logMax > logMin ? 1 - (Math.log(Math.max(0.01, candidate.catalogCostPerMtok)) - logMin) / (logMax - logMin) : 1;
+}
+
+/** The variants of a bucket whose model is authenticated. */
+function variantOffers(
+	bucket: string,
+	entry: ModelEntry,
+	withAuth: Candidate[],
+	overrides: Overrides,
+	catalogDefault: (candidate: Candidate) => number,
+): Offer[] {
+	return (entry.variants ?? []).flatMap((variant) => {
+		const candidate = withAuth.find((c) => c.modelId === variant.model);
+		return candidate ? [offerOf(bucket, variant, candidate, entry, overrides, catalogDefault)] : [];
+	});
+}
+
+/**
+ * Every bucket that could run: each authenticated model on its own, and each
+ * entry with variants. A model that only serves as another bucket's variant,
+ * with no entry or score override of its own, does not also compete alone.
+ */
+function bucketsOf(withAuth: Candidate[], config: QuartermasterConfig, overrides: Overrides): Bucket[] {
+	const catalogDefault = catalogScale(withAuth);
+	const grouped = [...config.models].filter(([, entry]) => entry.variants);
+	const spokenFor = new Set(grouped.flatMap(([, entry]) => entry.variants!.map((v) => v.model)));
+	const buckets: Bucket[] = [];
+	for (const candidate of withAuth) {
+		const id = candidate.modelId;
+		const entry = config.models.get(id);
+		if (entry?.variants) continue;
+		if (spokenFor.has(id) && !entry && !overrides.scores.has(id)) continue;
+		buckets.push({ id, entry, offers: [offerOf(id, undefined, candidate, entry, overrides, catalogDefault)] });
+	}
+	for (const [id, entry] of grouped) {
+		const offers = variantOffers(id, entry, withAuth, overrides, catalogDefault);
+		if (offers.length > 0) buckets.push({ id, entry, offers });
+	}
+	return buckets;
+}
+
+/** Draw odds within a bucket: proportional to cost, uniform when all are 0. */
+function odds(offers: Offer[]): number[] {
+	const total = offers.reduce((sum, o) => sum + o.costScore, 0);
+	return offers.map((o) => (total > 0 ? o.costScore / total : 1 / offers.length));
+}
+
+/** A variant by its odds, whatever the spec's temperature. */
+function drawOffer(offers: Offer[]): Offer {
+	if (offers.length === 1) return offers[0];
+	const chances = odds(offers);
+	let roll = Math.random();
+	for (let i = 0; i < offers.length; i++) {
+		if (chances[i] <= 0) continue;
+		roll -= chances[i];
+		if (roll <= 0) return offers[i];
+	}
+	// Rounding left a sliver: it goes to the last variant that could be drawn.
+	return offers.filter((_, i) => chances[i] > 0).at(-1)!;
+}
+
+export type NamedResult =
+	| (ModelChoice & { ok: true; costFloorMet?: boolean })
+	| { ok: false; error: string };
+
+/**
+ * Resolve a named `model`: a bucket (draws a variant), `bucket#variant`, or a
+ * physical model id, which is returned as it is for the caller to check
+ * against the catalog. A named choice is not filtered by the spec; within a
+ * bucket the spec's `require` and cost floor only narrow the variants when
+ * some variant satisfies them.
+ */
+export function resolveNamed(
+	name: string,
+	candidates: () => Candidate[],
+	config: QuartermasterConfig,
+	overrides: Overrides,
+	spec: SpecDef | undefined,
+): NamedResult {
+	const entry = config.models.get(name);
+	if (entry?.variants) {
+		const withAuth = candidates().filter((c) => c.hasAuth);
+		let offers = variantOffers(name, entry, withAuth, overrides, catalogScale(withAuth));
+		if (offers.length === 0) {
+			const models = [...new Set(entry.variants.map((v) => v.model))].join(", ");
+			return { ok: false, error: `bucket "${name}" has no variant with an available model (${models}: not in the catalog or no configured auth)` };
+		}
+		const required = spec?.filters?.require ?? [];
+		const capable = offers.filter((o) => required.every((m) => o.input.includes(m)));
+		if (capable.length > 0) offers = capable;
+		const floor = spec?.filters?.minCostScore;
+		const cheap = floor === undefined ? [] : offers.filter((o) => o.costScore >= floor);
+		if (cheap.length > 0) offers = cheap;
+		return { ok: true, ...drawOffer(offers).choice, costFloorMet: cheap.length > 0 };
+	}
+	const hash = name.lastIndexOf("#");
+	if (hash > 0) {
+		const bucket = name.slice(0, hash);
+		const variants = config.models.get(bucket)?.variants;
+		if (variants) {
+			const variant = variants.find((v) => v.name === name.slice(hash + 1));
+			if (!variant) {
+				return { ok: false, error: `"${name}": bucket "${bucket}" has no variant "${name.slice(hash + 1)}" (it has ${variants.map((v) => v.name).join(", ")})` };
+			}
+			return { ok: true, bucket, variant: variant.name, modelId: variant.model, thinking: variant.thinking };
+		}
+	}
+	return { ok: true, bucket: name, modelId: name };
+}
 
 export function drawForSpec(
 	candidates: Candidate[],
@@ -72,76 +249,51 @@ export function drawForSpec(
 		return { ok: false, error: "no candidate models have configured auth", notes };
 	}
 
-	// Catalog-derived default cost score: log-scale among candidates,
-	// 1 = cheapest. Only used when neither overrides nor models.yaml
-	// speak for a model — the user's reality always wins.
-	const catalogCosts = withAuth.map((c) => Math.max(0.01, c.catalogCostPerMtok));
-	const logMin = Math.log(Math.min(...catalogCosts));
-	const logMax = Math.log(Math.max(...catalogCosts));
-
 	const lambda = config.authority.matching.costLambda;
 
-	const pool = withAuth.map((candidate) => {
-		const entry = config.models.get(candidate.modelId);
-		const costOverride = overrides.costs.get(candidate.modelId) ?? overrides.costs.get(`provider/${candidate.provider}`);
-		const costScore =
-			costOverride?.cost ??
-			entry?.cost ??
-			(logMax > logMin ? 1 - (Math.log(Math.max(0.01, candidate.catalogCostPerMtok)) - logMin) / (logMax - logMin) : 1);
-
-		const rated = hasScoreSignal(entry, overrides, candidate.modelId);
-		const dims = scoreDimensions(candidate.modelId, entry, overrides, evidence, config.authority.matching.priorStrength);
-		// Cost's total influence is the weights' cost term plus this fixed
-		// penalty: additive, so it cannot skew models of equal cost against each
-		// other and it still bites at temperature 0, where a multiplicative
-		// factor on suitability would compress the gaps instead of shifting them.
-		const suitability = dot(spec.weights, dims, costScore) - costPenalty(costScore, lambda);
-		// models.yaml `require` is a veto, not a grant: effective input is the
-		// catalog's list intersected with it. It can remove a modality the
-		// catalog claims, never add one the catalog omits.
-		const input = entry?.require
-			? candidate.input.filter((m) => entry.require!.includes(m))
-			: candidate.input;
-		return { candidate, entry, input, costScore, dims, suitability, rated };
-	});
-
-	let eligible = pool;
+	let buckets = bucketsOf(withAuth, config, overrides);
+	const countOffers = () => buckets.reduce((sum, b) => sum + b.offers.length, 0);
+	const filterOffers = (keep: (offer: Offer) => boolean): void => {
+		buckets = buckets
+			.map((b) => ({ ...b, offers: b.offers.filter(keep) }))
+			.filter((b) => b.offers.length > 0);
+	};
 	if (spec.filters?.require) {
-		eligible = eligible.filter((p) => spec.filters!.require!.every((m) => p.input.includes(m)));
-		if (eligible.length === 0) {
+		filterOffers((o) => spec.filters!.require!.every((m) => o.input.includes(m)));
+		if (buckets.length === 0) {
 			return { ok: false, error: `no authenticated model satisfies input requirement ${spec.filters!.require!.join("+")}`, notes };
 		}
 	}
 	if (spec.filters?.minCostScore !== undefined) {
-		const before = eligible.length;
-		eligible = eligible.filter((p) => p.costScore >= spec.filters!.minCostScore!);
-		if (eligible.length === 0) {
+		const before = countOffers();
+		filterOffers((o) => o.costScore >= spec.filters!.minCostScore!);
+		if (buckets.length === 0) {
 			return { ok: false, error: `no model meets the cost floor (cost score >= ${spec.filters!.minCostScore})`, notes };
 		}
-		if (before > eligible.length) {
-			notes.push(`cost floor filtered ${before - eligible.length} candidate(s)`);
+		if (before > countOffers()) {
+			notes.push(`cost floor filtered ${before - countOffers()} candidate(s)`);
 		}
 	}
 	if (!specAllowsUnrated(spec)) {
-		const before = eligible.length;
-		eligible = eligible.filter((p) => p.rated);
-		if (eligible.length === 0) {
+		const before = buckets.length;
+		buckets = buckets.filter((b) => hasScoreSignal(b.entry, overrides, b.id));
+		if (buckets.length === 0) {
 			return {
 				ok: false,
 				error: "every candidate is unrated (no scores in models.yaml or overrides; evidence refines, it never admits) — score them or set allowUnrated on the spec",
 				notes,
 			};
 		}
-		if (before > eligible.length) {
-			notes.push(`${before - eligible.length} unrated candidate(s) excluded — set allowUnrated to scout new models`);
+		if (before > buckets.length) {
+			notes.push(`${before - buckets.length} unrated candidate(s) excluded — set allowUnrated to scout new models`);
 		}
 	}
 	const scoreGate = spec.filters?.minScores;
 	if (scoreGate && Object.keys(scoreGate).length > 0) {
 		let absent = 0;
 		let belowBar = 0;
-		eligible = eligible.filter((p) => {
-			const verdict = gateVerdict(p.candidate.modelId, p.entry, scoreGate, overrides, evidence);
+		buckets = buckets.filter((b) => {
+			const verdict = gateVerdict(b.id, b.entry, scoreGate, overrides, evidence);
 			if (verdict === "absent") absent += 1;
 			if (verdict === "below-bar") belowBar += 1;
 			return verdict === "pass";
@@ -154,7 +306,7 @@ export function drawForSpec(
 				`score floor excluded ${absent} candidate(s) carrying no score on a gated dimension — a requirement is met by evidence, not by absence`,
 			);
 		}
-		if (eligible.length === 0) {
+		if (buckets.length === 0) {
 			const gates = Object.entries(scoreGate)
 				.map(([dim, floor]) => `${dim} >= ${floor}`)
 				.join(", ");
@@ -162,15 +314,28 @@ export function drawForSpec(
 		}
 	}
 
-	if (eligible.length === 0) {
+	if (buckets.length === 0) {
 		return { ok: false, error: "empty candidate pool", notes };
 	}
 
-	const chosen = softmaxDraw(eligible.map((p) => ({ id: p.candidate.modelId, suitability: p.suitability })), spec.temperature);
-	const winner = eligible.find((p) => p.candidate.modelId === chosen.id)!;
+	const pool = buckets.map((b) => {
+		// A bucket costs what drawing from it costs on average.
+		const chances = odds(b.offers);
+		const costScore = b.offers.reduce((sum, o, i) => sum + o.costScore * chances[i], 0);
+		const dims = scoreDimensions(b.id, b.entry, overrides, evidence, config.authority.matching.priorStrength);
+		// Cost's total influence is the weights' cost term plus this fixed
+		// penalty: additive, so it cannot skew models of equal cost against each
+		// other and it still bites at temperature 0, where a multiplicative
+		// factor on suitability would compress the gaps instead of shifting them.
+		const suitability = dot(spec.weights, dims, costScore) - costPenalty(costScore, lambda);
+		return { id: b.id, offers: b.offers, suitability };
+	});
+
+	const chosen = softmaxDraw(pool, spec.temperature);
+	const winner = pool.find((p) => p.id === chosen.id)!;
 	return {
 		ok: true,
-		modelId: winner.candidate.modelId,
+		...drawOffer(winner.offers).choice,
 		source: "draw",
 		suitability: round(winner.suitability),
 		notes,

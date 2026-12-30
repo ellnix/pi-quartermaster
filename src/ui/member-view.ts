@@ -8,6 +8,7 @@
  * tall would push the quartermaster's live transcript there.
  */
 
+import { describeModel } from "../model-label.ts";
 import { type ExtensionContext, type KeybindingsManager, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import { matchesKey, stripTerminalSequences, truncateToWidth, visibleWidth, type Component, type Focusable, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { conversation, journalLength, viewTeam, watchConversation, type MemberView, type TeamView } from "../fleet/view.ts";
@@ -240,7 +241,7 @@ class MemberScreen implements Component, Focusable {
 		const body = text.slice(top, top + this.page);
 
 		const me = this.self;
-		const state = this.problems.team ?? (me ? [me.was ? `${me.state} (was ${me.was})` : me.state, me.model, me.note && plain(me.note).replace(/\s+/g, " ")].filter(Boolean).join(" · ") : "");
+		const state = this.problems.team ?? (me ? [me.was ? `${me.state} (was ${me.was})` : me.state, me.model && describeModel(me.model, me), me.note && plain(me.note).replace(/\s+/g, " ")].filter(Boolean).join(" · ") : "");
 		const tabs = TABS.map((name) => (name === this.tab ? theme.inverse(` ${name} `) : theme.fg("muted", ` ${name} `))).join(" ");
 		const only = `${theme.inverse(` ${this.tab} `)} ${theme.fg("muted", `${TABS.indexOf(this.tab) + 1}/${TABS.length}`)}`;
 		const below = room - top;

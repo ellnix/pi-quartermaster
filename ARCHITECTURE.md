@@ -269,17 +269,43 @@ anthropic/claude-opus-4-8:
     design: 0.35
   cost: 0.15              # 0-1, 1 = cheapest; per-account:
                           #   promo credits through January
+
+workhorse:                # a bucket with variants
+  scores: { writing-code: 0.85 }
+  variants:
+    - { name: sonnet-low, model: claude-code/claude-sonnet-5-6, thinking: low, cost: 0.9 }
+    - { name: deepseek-high, model: opencode-go/deepseek-v4.1-flash, thinking: high, cost: 0.45 }
 ```
+
+- **Buckets and variants.** What a `models.yaml` entry keys is a bucket,
+  one (cost, capability) level; its optional `variants` (`name`, `model`,
+  `thinking`, `cost`) are interchangeable ways to fill it. An entry without
+  them is a bucket of one, named after its model, so older files and
+  evidence carry over. Scores, score overrides, evidence, ratings, the
+  rated whitelist and `minScores` are per bucket. Auth, `require` and
+  `minCostScore` filter variants, and a bucket with none left drops out.
+  The draw is two-level: a bucket by softmax, then a variant with odds
+  proportional to its cost (uniform when all are 0), at any temperature.
+  A bucket's cost, in the penalty and in a `cost` weight, is the average
+  of its eligible variants' costs weighted by those odds. A variant's cost
+  comes from a cost override on `bucket#variant`, the bucket, the model or
+  `provider/<id>`, else the variant's `cost`, the entry's, the catalog. A
+  model that only fills buckets, with no entry or score override of its
+  own, does not also compete alone.
 
 - **Filter → draw:** candidates = authenticated ∩ capability ∩ cost
   ceiling ∩ score floor; P(model) = softmax(suitability / τ); draw once
   at convening.
 - **A named model is not drawn.** A convene member or `add_member` may
-  carry `model` — a physical `provider/model-id` — which pins that
-  member for the deployment, skipping the filters and the softmax. It
+  carry `model` — a bucket (a variant is drawn from it), `bucket#variant`
+  or a physical `provider/model-id` — which pins that member for the
+  deployment, skipping the filters and the softmax (within a named bucket,
+  `require` and `minCostScore` still narrow the variants when any passes).
+  A member records bucket, variant, model and thinking level, so revive and
+  copy restore them and its ratings reach the bucket. It
   wins over the agent file's own `model` pin; precedence is explicit
   choice → agent pin → draw. The id is still checked against the catalog
-  and configured auth, and a bad one fails that member rather than
+  and configured auth, and a bad or unknown name fails that member rather than
   falling back to a draw nobody asked for. Ratings still resolve to the
   chosen model through the spec's dimensions, and the composition record
   keeps how each model was resolved.

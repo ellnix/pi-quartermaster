@@ -1,7 +1,18 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Model variants (#86). A `models.yaml` entry is a bucket that may list
+  `variants` (`name`, `model`, `thinking`, `cost`): interchangeable ways to
+  fill one (cost, capability) level. The draw picks a bucket, then a variant
+  by cost odds. `model` also takes `bucket` or `bucket#variant`, and
+  `set_cost` a `bucket` or `bucket#variant`. Members keep their variant and
+  thinking level through revive and copy; scores, evidence and ratings
+  belong to the bucket. Existing files and evidence work unchanged.
+
 ### Fixed
+- A score override on a target that also had a cost override could be written
+  under another target's key in `overrides.yaml`.
 - A member refused at pi's login check no longer loses its task or a message
   (#83): what never reached its session stays queued and goes out first. A
   member's first run is retried once before the error is reported, the report

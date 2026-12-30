@@ -168,6 +168,8 @@ export class Panel extends Container {
 		const { worktree } = me;
 		const rows = [
 			["model", me.model ?? "unknown"],
+			...(me.variant || (me.bucket && me.bucket !== me.model) ? [["variant", me.variant ? `${me.bucket}#${me.variant}` : me.bucket!]] : []),
+			...(me.thinking ? [["thinking", me.thinking]] : []),
 			["state", me.was ? `${me.state} (was ${me.was})` : me.state],
 			["tokens", usage ? `${count(usage.tokens.input)} input · ${count(usage.tokens.output)} output` : `unknown${failed}`],
 			["cache", usage ? `${count(usage.tokens.cacheRead)} read · ${count(usage.tokens.cacheWrite)} write` : "unknown"],

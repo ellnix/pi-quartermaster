@@ -56,6 +56,7 @@ import {
 	type ReviseRatingInput,
 	type TeamStatus,
 } from "./engine.ts";
+import { describeModel } from "./model-label.ts";
 
 /** Set by the fleet around child session creation; see the header comment. */
 const CHILD_MARKER = "QM_CHILD";
@@ -184,9 +185,10 @@ export function waitingNote(policy: WakePolicy | null): string {
 
 function modelLabel(m: MemberStatus): string {
 	if (!m.model) return "(no model drawn)";
-	if (m.modelSource === "override") return `on ${m.model} (explicit)`;
-	if (m.modelSource === "pin") return `on ${m.model} (pinned)`;
-	return `on ${m.model}`;
+	const on = `on ${describeModel(m.model, m)}`;
+	if (m.modelSource === "override") return `${on} (explicit)`;
+	if (m.modelSource === "pin") return `${on} (pinned)`;
+	return on;
 }
 
 const statusLabel = (status: TaskStatus): string => (status === "in_progress" ? "in progress" : status);
@@ -268,9 +270,9 @@ const MODEL_FIELD = {
 	model: Type.Optional(
 		Type.String({
 			description:
-				"A physical model id (\"provider/model-id\") to pin for this member: it skips the spec draw and overrides the agent file's own `model`. " +
-				"Use it when a draw would be wrong for this member, or to try a specific model. The spec's filters do not apply, and an id that is not in the " +
-				"catalog or has no configured auth fails that member instead of falling back to a draw.",
+				"A models.yaml bucket (draws one of its variants), \"bucket#variant\", or a physical model id (\"provider/model-id\") to pin for this member: it skips the spec draw and overrides the agent file's own `model`. " +
+				"Use it when a draw would be wrong for this member, or to try a specific model. The spec's filters do not apply, and an unknown name, or a model that is not in the " +
+				"catalog or has no configured auth, fails that member instead of falling back to a draw.",
 		}),
 	),
 };
@@ -575,9 +577,10 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		description:
 			"Record a durable cost fact. cost is 0 to 1 (1 = cheapest) and accounts for " +
 			"promotions and plans — e.g. when the user says their new subscription makes a " +
-			"provider 5x cheaper. target \"provider/<id>\" sets every model of that provider.",
+			"provider 5x cheaper. target is \"bucket#variant\" (one variant), a bucket, a model id (that model in every bucket), " +
+			"or \"provider/<id>\" (every model of that provider); where several apply, the first in that order wins.",
 		parameters: Type.Object({
-			target: Type.String({ description: "A model id, or \"provider/<id>\"." }),
+			target: Type.String({ description: "\"bucket#variant\", a bucket, a model id, or \"provider/<id>\"." }),
 			cost: Type.Number({ minimum: 0, maximum: 1, description: "Cost score, 1 = cheapest." }),
 			reason: Type.Optional(Type.String({ description: "Provenance, recorded with the override." })),
 		}),
@@ -588,11 +591,12 @@ export default function quartermaster(pi: ExtensionAPI): void {
 		name: "set_override",
 		label: "Set score override",
 		description:
-			"Set a durable score override for a model on a dimension. Overrides beat " +
+			"Set a durable score override for a models.yaml bucket (a model id when it has no variants) on a dimension; " +
+			"scores and evidence are per bucket, never per variant. Overrides beat " +
 			"evidence and every posterior drift — use them for user-directed judgments. " +
 			"The user is the veto layer.",
 		parameters: Type.Object({
-			model: Type.String({ description: "Physical model id." }),
+			model: Type.String({ description: "Bucket name or physical model id; not \"bucket#variant\"." }),
 			dimension: Type.String({ description: "Score dimension." }),
 			value: Type.Number({ minimum: 0, maximum: 1, description: "The override value, 0 to 1." }),
 			reason: Type.Optional(Type.String({ description: "Provenance, recorded with the override." })),

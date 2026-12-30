@@ -39,6 +39,9 @@ export interface MemberView {
 	was?: State;
 	note?: string;
 	model?: string;
+	bucket?: string;
+	variant?: string;
+	thinking?: string;
 	/** Basename under `<record>/sessions/`; the file appears with the first turn. */
 	sessionFile?: string;
 	/** Where in that file the team last knew it to be; null while nothing is on disk. */
@@ -79,6 +82,9 @@ export function viewTeam(recordPath: string): TeamView {
 				was: dead ? last : undefined,
 				note: m.note,
 				model: m.modelId,
+				bucket: m.bucket ?? m.modelId,
+				variant: m.variant,
+				thinking: m.thinking,
 				sessionFile: m.sessionFile,
 				entryId: m.entryId ?? null,
 				cwd: m.placement?.cwd,

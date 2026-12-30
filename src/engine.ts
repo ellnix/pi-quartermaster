@@ -171,6 +171,12 @@ export interface ConveneInput {
 	mailboxes?: ConveneMailboxInput[];
 }
 
+export interface CompactMemberInput {
+	member: string;
+	/** What the summary must keep, on top of pi's own. */
+	instructions?: string;
+}
+
 export interface MemberStatus {
 	/** Member name in this team (the agent definition name). */
 	name: string;
@@ -196,6 +202,8 @@ export interface MemberStatus {
 	 * look up ids.
 	 */
 	sessionFile?: string;
+	/** Tokens in the member's context (null right after a compaction) and its model's window. */
+	context?: { tokens: number | null; window: number };
 	/** Where the member works, when it is isolated or attached; absent = the user's tree. */
 	workspace?: { mode: "per-member" | "attach"; path: string; branch?: string; attachedTo?: string };
 	/** Set on members added mid-flight (add_member). */
@@ -426,6 +434,8 @@ export interface QuartermasterEngine {
 	revive(teamId?: string): Promise<Ack>;
 	addMember(input: AddMemberInput): Promise<Ack>;
 	removeMember(input: RemoveMemberInput): Promise<Ack>;
+	/** Summarize an idle member's history, to shrink its context. */
+	compactMember(input: CompactMemberInput): Promise<Ack>;
 	/** List quartermaster worktrees of this repository, or prune the unclaimed ones. */
 	worktrees(input: WorktreesInput): Promise<Ack>;
 	openMailbox(input: OpenMailboxInput): Promise<Ack>;
@@ -514,6 +524,10 @@ export class NotConfiguredEngine implements QuartermasterEngine {
 
 	async removeMember(input: RemoveMemberInput): Promise<Ack> {
 		return this.ack(`no convened team — nothing to remove ${input.member} from`);
+	}
+
+	async compactMember(input: CompactMemberInput): Promise<Ack> {
+		return this.ack(`no convened team — nothing to compact ${input.member} in`);
 	}
 
 	async worktrees(_input: WorktreesInput): Promise<Ack> {

@@ -40,6 +40,7 @@ import type {
 	ConveneInput,
 	ConveneMailboxInput,
 	GetMemberTasksInput,
+	CompactMemberInput,
 	MemberStatus,
 	MemberTaskEntry,
 	MemberTasksResult,
@@ -51,7 +52,7 @@ import type {
 import type { QuartermasterConfig, AgentDef } from "../config/index.ts";
 import type { MailboxDef } from "../config/mailboxes.ts";
 import { validateSpec, type SpecDef } from "../config/spec.ts";
-import { describeModel } from "../model-label.ts";
+import { describeModel, formatTokens } from "../model-label.ts";
 import { drawForSpec, resolveNamed, type Candidate, type ModelChoice } from "../matching/matcher.ts";
 import type { EvidenceStore } from "../matching/evidence.ts";
 import type { Overrides } from "../matching/overrides.ts";
@@ -93,6 +94,10 @@ interface FleetMember {
 	 * whenever a run settles.
 	 */
 	preparing?: boolean;
+	/** Being compacted: its session refuses prompts until that ends. */
+	compacting?: boolean;
+	/** Already warned that its context is filling; cleared when it shrinks. */
+	contextWarned?: boolean;
 	/**
 	 * Prompt admissions still in flight: dispatched, no preflight verdict yet.
 	 * A prompt deferred by the session's settle window has not been admitted,
@@ -179,6 +184,14 @@ const LOGIN_REFUSAL = /^(Authentication failed for|No API key found for)/;
 
 /** A revived or copied member's note until it runs again. */
 const INTERRUPTED = "interrupted mid-run — message it to continue";
+
+/** How full a member's context window is when the quartermaster is warned. */
+const CONTEXT_WARNING_PERCENT = 65;
+
+const messageText = (content: unknown): string =>
+	typeof content === "string"
+		? content
+		: (content as Array<{ type: string; text?: string }>).map((c) => (c.type === "text" ? c.text : "")).join("");
 
 /**
  * Steering messages one run may take before further steers are queued as
@@ -1045,11 +1058,42 @@ export class Fleet {
 	private observe(member: FleetMember, session: AgentSession): void {
 		if (member.observed) return;
 		member.observed = true;
+		this.keepBrief(member, session);
 		// A session stub without events has no run lifecycle to follow; every
 		// real AgentSession does.
 		if (typeof session.subscribe === "function") {
 			session.subscribe((event) => this.onSessionEvent(member, event));
 		}
+	}
+
+	/**
+	 * Compaction summarizes a member's first message, and with it its task,
+	 * rules and mailboxes. While its context lacks that message, every request
+	 * to its model carries it again, word for word, after the summary. Nothing
+	 * is queued or written, so no run can be woken by it or get it twice.
+	 */
+	private keepBrief(member: FleetMember, session: AgentSession): void {
+		const agent = session.agent;
+		if (!agent) return;
+		const inner = agent.transformContext;
+		agent.transformContext = async (input, signal) => {
+			const messages = inner ? await inner(input, signal) : input;
+			const after = messages.map((m) => m.role).lastIndexOf("compactionSummary");
+			const first = after < 0 ? undefined : member.manager?.getBranch().find((e) => e.type === "message" && e.message.role === "user");
+			if (first?.type !== "message" || first.message.role !== "user") return messages;
+			const brief = messageText(first.message.content);
+			if (messages.some((m) => m.role === "user" && messageText(m.content).includes(brief))) return messages;
+			const send = this.channelsForMember(member.name).outbound.map((c) => c.id).join(", ") || "none";
+			const content = [
+				"Your context was compacted. This is your brief as you first got it, word for word; what you have done since stands.",
+				`Mailboxes may have changed since it was written: you can now send on ${send}.`,
+				"",
+				"--- BRIEF ---",
+				brief,
+				"--- END OF BRIEF ---",
+			].join("\n");
+			return [...messages.slice(0, after + 1), { role: "user", content, timestamp: first.message.timestamp }, ...messages.slice(after + 1)];
+		};
 	}
 
 	private onSessionEvent(member: FleetMember, event: AgentSessionEvent): void {
@@ -1066,6 +1110,9 @@ export class Fleet {
 			return;
 		}
 		const toolsRan = event.type === "tool_execution_end" || event.type === "turn_end" || event.type === "agent_settled";
+		// A compaction that failed shrank nothing, so it earns no new warning.
+		if (event.type === "compaction_end" && event.result) member.contextWarned = false;
+		if (event.type === "turn_end" || event.type === "agent_settled") this.warnIfFull(member);
 		if (toolsRan || event.type === "agent_start" || event.type === "compaction_end") {
 			this.sample(member, { head: toolsRan });
 			this.checkpoint();
@@ -1074,10 +1121,7 @@ export class Fleet {
 
 	/** The input is in the transcript: it is no longer in flight. */
 	private delivered(member: FleetMember, content: unknown): void {
-		const text =
-			typeof content === "string"
-				? content
-				: (content as Array<{ type: string; text?: string }>).map((c) => (c.type === "text" ? c.text : "")).join("");
+		const text = messageText(content);
 		const index = member.inFlight?.findIndex((m) => m.text === text) ?? -1;
 		if (index >= 0) member.inFlight!.splice(index, 1);
 	}
@@ -1791,7 +1835,7 @@ export class Fleet {
 	}
 
 	private flushDeliveries(member: FleetMember, tries = 0): void {
-		if (member.state === "removed" || member.state === "dissolved" || !member.session) return;
+		if (member.state === "removed" || member.state === "dissolved" || !member.session || member.compacting) return;
 		// A prompt is being admitted: delivering now would race the very
 		// admission this queue waited behind. Come back once it has a verdict.
 		if (member.preparing && tries < 50) {
@@ -1811,6 +1855,71 @@ export class Fleet {
 			member.pendingDelivery.unshift(next);
 		};
 		this.dispatch(member, "delivery", next, next.mode === "steer" ? "steer" : "followUp", putBack, putBack);
+	}
+
+	private contextOf(member: FleetMember): { tokens: number | null; window: number } | undefined {
+		const usage = member.session?.getContextUsage?.();
+		return usage && { tokens: usage.tokens, window: usage.contextWindow };
+	}
+
+	/** Tell the quartermaster once when a member's context passes the warning mark. */
+	private warnIfFull(member: FleetMember): void {
+		const context = this.contextOf(member);
+		if (!context?.tokens || !this.recordPath) return;
+		const percent = Math.round((context.tokens / context.window) * 100);
+		if (percent < CONTEXT_WARNING_PERCENT) {
+			member.contextWarned = false;
+			return;
+		}
+		if (member.contextWarned) return;
+		member.contextWarned = true;
+		try {
+			appendReport(this.recordPath, {
+				ts: Date.now(),
+				member: member.name,
+				status: "warning",
+				summary: `context ${percent}% full. Let it finish; compact_member it once it is free.`,
+			});
+		} catch {
+			// A warning is advice: team_list still shows the size.
+		}
+	}
+
+	/**
+	 * Summarize an idle member's history. pi's compaction aborts a run in
+	 * flight and refuses prompts meanwhile, so a busy member is refused and
+	 * messages sent during it are held, then delivered.
+	 */
+	async compactMember(input: CompactMemberInput): Promise<Ack> {
+		const member = this.members.get(input.member);
+		if (!member) return { ok: false, message: `no member named "${input.member}" — see team_list` };
+		const refuse = (why: string) => ({ ok: false, message: `${member.name} was not compacted: ${why}` });
+		if (member.state === "removed" || member.state === "dissolved") return refuse(`it is ${member.state}`);
+		if (member.state === "working" || member.state === "convening" || member.preparing || !member.session) {
+			return refuse("it is busy — compaction would abort its run; wait until it is idle");
+		}
+		if (member.state === "unstarted") return refuse("it has not started");
+		const session = member.session;
+		this.observe(member, session);
+		const note = member.note;
+		member.compacting = true;
+		member.preparing = true;
+		member.note = "compacting";
+		try {
+			const result = await session.compact(input.instructions?.trim() || undefined);
+			return {
+				ok: true,
+				message: `compacted ${member.name}: ${formatTokens(result.tokensBefore)} -> about ${formatTokens(result.estimatedTokensAfter ?? 0)} tokens. Its brief stays in its context, word for word.`,
+			};
+		} catch (err) {
+			return refuse(err instanceof Error ? err.message : String(err));
+		} finally {
+			member.compacting = false;
+			member.preparing = (member.admits ?? 0) > 0 || (member.pendingStarts ?? 0) > 0;
+			member.note = note;
+			this.checkpoint();
+			this.flushDeliveries(member);
+		}
 	}
 
 	/**
@@ -2231,6 +2340,7 @@ export class Fleet {
 			state: m.state,
 			note: m.note,
 			sessionFile: this.writtenSession(m),
+			context: m.state === "removed" ? undefined : this.contextOf(m),
 			// A removed member's list stays in the record but out of team_list.
 			tasks: m.state === "removed" ? undefined : taskLists.get(m.name)?.summary,
 			workspace:

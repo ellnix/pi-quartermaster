@@ -81,6 +81,7 @@ surface:
 | `team_list` | with no team: the agents and mailbox templates you can convene; with one: members, states, workspaces, open channels, pending asks, unread reports, and each member's task summary and session file (`pi --fork` it to inspect) |
 | `get_member_tasks` | the members' own task lists in full: titles, statuses, created/updated times. The quartermaster's "last seen" signal; never urgent, never a wake |
 | `add_member` / `remove_member` | change a live team without re-drawing everyone; removed members stay in the record and stay ratable |
+| `compact_member` | summarize an idle member's history; `team_list` shows context sizes, and a warning arrives at 65% of the window |
 | `open_mailbox` / `close_mailbox` | wire or shut a channel mid-flight; a closed channel keeps its log |
 | `worktrees` | list or prune the git worktrees members work in |
 | `read_channel` | mailbox traffic or reports, on demand — plain JSONL, analyze freely |

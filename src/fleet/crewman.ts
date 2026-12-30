@@ -42,11 +42,12 @@ export interface ReportEntry {
 	ts: number;
 	member: string;
 	/**
-	 * A crewman files complete/partial/blocked. The engine files "error": the
+	 * A crewman files complete/partial/blocked. The engine files "warning" (a
+	 * member's context is filling) and "error": the
 	 * run stopped on an unrecoverable error (issue #40), which no crewman can
 	 * report because it is no longer running to report it.
 	 */
-	status: "complete" | "partial" | "blocked" | "error";
+	status: "complete" | "partial" | "blocked" | "error" | "warning";
 	summary: string;
 	confidence?: number;
 	/** The member's branch and worktree, attached by the engine so a report can say where the work is. */
